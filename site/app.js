@@ -11,10 +11,10 @@ const translations = {
     'hero.ctaDownload': '下载正式发行包',
     'hero.ctaMcp': '生成 MCP 配置',
     'hero.ctaData': '查看实时实测矩阵 →',
-    'hero.badge1': '统一 HLS 请求头上下文',
-    'hero.badge2': '二进制媒体内容嗅探',
+    'hero.badge1': '独立浏览器多连接加速',
+    'hero.badge2': '自动断点重连与自适应流控',
     'hero.badge3': 'SHA-256 断点续传校验',
-    'hero.badge4': '跨域 Cookie 严格隔离',
+    'hero.badge4': '动态慢尾拆分调度',
     'dl.kicker': '官方发行包',
     'dl.title': '下载与供应链完整性校验',
     'dl.desc': '每个正式版本均提供确定性构建 ZIP、SHA-256 校验清单、CycloneDX 1.6 SBOM 与 GitHub Provenance 构建证明。',
@@ -108,7 +108,7 @@ themeToggle.addEventListener('click', () => {
 function renderConfig() {
   const client = document.getElementById('cfg-client').value;
   const mode = document.getElementById('cfg-mode').value;
-  const rawPath = document.getElementById('cfg-path').value.trim().replace(/[\\/]+$/, '') || 'C:/VideoSave/VideoSave-1.3.2';
+  const rawPath = document.getElementById('cfg-path').value.trim().replace(/[\\/]+$/, '') || 'C:/VideoSave/VideoSave-1.3.3';
   const entry = rawPath.replace(/\\/g, '/') + '/tools/mcp-server.mjs';
   const clientId = document.getElementById('cfg-client-id').value.trim() || 'dsh-main';
   document.getElementById('cfg-client-id-wrap').hidden = mode !== 'managed';
@@ -190,6 +190,9 @@ async function loadReports() {
   const metricsEl = document.getElementById('summary-metrics');
 
   const preferredOrder = [
+    'v1.3.3-large-file-integrity.json',
+    'v1.3.3-resilience-comparison.json',
+    'v1.3.3-dsh-acceptance.json',
     'v1.3.1-bilibili-public.json',
     'v1.3.1-platforms-public.json',
     'v1.3.1-competitor-benchmark.json',
@@ -364,7 +367,7 @@ async function loadReports() {
 
   const featured = preferredOrder.filter(name => allFiles.includes(name));
   const loaded = (await Promise.all(featured.map(async name => ({ name, data: await getReport(name) }))))
-    .filter(item => item.data && (item.data.count || item.data.summary || item.data.stress2000Segments || Array.isArray(item.data.results)));
+    .filter(item => item.data && (item.data.count || item.data.summary || item.data.stress2000Segments || Array.isArray(item.data.results) || Array.isArray(item.data.comparisons)));
 
   const latestMcp = loaded.find(r => r.name.includes('v1.1.0-mcp-public'))
     || loaded.find(r => r.name.includes('v1.1.0-mcp-edge'))
@@ -372,7 +375,8 @@ async function loadReports() {
   const latestEdge = loaded.find(r => r.name.includes('v1.1.0-edge')) || loaded.find(r => r.name.includes('edge'));
   const biliReport = loaded.find(r => r.name.includes('v1.3.1-bilibili-public'))
     || loaded.find(r => r.name.includes('bilibili-public'));
-  const dshReport = loaded.find(r => r.name.includes('v1.3.1-dsh-acceptance'))
+  const dshReport = loaded.find(r => r.name.includes('v1.3.3-dsh-acceptance'))
+    || loaded.find(r => r.name.includes('v1.3.1-dsh-acceptance'))
     || loaded.find(r => r.name.includes('v1.3.0-dsh-acceptance'))
     || loaded.find(r => r.name.includes('v1.2.0-dsh-acceptance'))
     || loaded.find(r => r.name.includes('v1.1.0-dsh-acceptance'))
@@ -452,6 +456,32 @@ async function loadReports() {
         cell('0 dupes', 'badge-good'),
         cell(cmp ? `${cmp.speedupFactor}x vs FFmpeg` : 'done', 'badge-good'),
         cell(cmp ? `${cmp.videosaveNativeHls12ConnMs} ms` : '—'),
+      );
+      return tr;
+    }
+    if (Array.isArray(data.comparisons) && data.summary) {
+      tr.append(
+        cell(name, '', true),
+        cell(data.version ?? '1.3.3'),
+        cell('v1.3.2 vs v1.3.3'),
+        cell('Controlled Fault & Tail A/B'),
+        cell(`v1.3.3 ${data.summary.v133Passed}/${data.summary.scenarios}`, 'badge-good'),
+        cell(`v1.3.2 ${data.summary.v132Passed}/${data.summary.scenarios}`),
+        cell('SHA-256 Verified', 'badge-good'),
+        cell('Controlled Fixture'),
+      );
+      return tr;
+    }
+    if (data.summary && typeof data.summary.totalVerifiedGiB === 'number') {
+      tr.append(
+        cell(name, '', true),
+        cell(data.version ?? '1.3.3'),
+        cell('Large-File Stress (500M–2.1G)'),
+        cell(`${data.summary.totalVerifiedGiB} GiB Fault-Injected`),
+        cell(`${data.summary.passed}/${data.summary.totalCases} SHA-256`, 'badge-good'),
+        cell(`≤ ${data.summary.maxDuplicatePct}% dup`, 'badge-good'),
+        cell(`Peak RSS ${data.summary.maxPeakRssMiB} MiB`, 'badge-good'),
+        cell('Controlled Local'),
       );
       return tr;
     }

@@ -11,7 +11,7 @@ import { ApiError } from './media-source.mjs';
 import { createRequestContext } from './request-context.mjs';
 import { inspectMediaFile } from './media-inspector.mjs';
 import {
-  checkHostBackoff, computeBackoffMs, paceBandwidth, parseRetryAfterSeconds,
+  checkHostBackoff, computeBackoffMs, isHostRecentlyThrottled, paceBandwidth, parseRetryAfterSeconds,
   recordHostEvent, recordHostFailure, recordHostSuccess, recordHostThrottle, recommendedConcurrencyForHost,
 } from './rate-controller.mjs';
 
@@ -25,7 +25,28 @@ const maxNoProgressRetries = 8;
 const maxTotalChunkReconnects = 24;
 const strongEtag = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 const transientStatuses = new Set([408, 429, 500, 502, 503, 504]);
+const accessDeniedStatuses = new Set([401, 402, 403, 407, 410, 451]);
 const redirects = new Set([301, 302, 303, 307, 308]);
+
+function isValidHttpDate(value) {
+  return Boolean(value && typeof value === 'string' && Number.isFinite(Date.parse(value.trim())));
+}
+
+function buildStrictValidator(rawEtag, rawLastModified) {
+  const hasStrongEtag = Boolean(rawEtag && strongEtag.test(rawEtag));
+  const lastModified = isValidHttpDate(rawLastModified) ? rawLastModified.trim() : null;
+  // Require a strong ETag or a valid Last-Modified HTTP-date; never parallelize or resume by size alone.
+  if (!hasStrongEtag && !lastModified) return null;
+  return {
+    etag: hasStrongEtag ? rawEtag : null,
+    lastModified,
+    ifRange: hasStrongEtag ? rawEtag : lastModified,
+    key: hasStrongEtag
+      ? `etag:${rawEtag}${lastModified ? `|lm:${lastModified}` : ''}`
+      : `lm:${lastModified}`,
+    observedEtag: hasStrongEtag ? rawEtag : null,
+  };
+}
 
 function hasEnvProxy() {
   return Boolean(process.env.HTTP_PROXY || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.https_proxy);
@@ -64,13 +85,24 @@ function validRange(response, start, end, size, validator) {
   if (response.status !== 206 || !response.body || (encoding && encoding !== 'identity')) return false;
   if (response.headers.get('content-range') !== `bytes ${start}-${end}/${size}`) return false;
   if (length !== null && length !== String(end - start + 1)) return false;
-  if (validator?.etag) {
-    if (response.headers.get('etag') !== validator.etag) return false;
-  } else if (validator?.lastModified) {
-    const lm = response.headers.get('last-modified');
-    if (lm && lm !== validator.lastModified) return false;
+  if (!validator) return false;
+  const respEtag = response.headers.get('etag');
+  const respLm = response.headers.get('last-modified')?.trim() || null;
+  if (validator.etag) {
+    if (respEtag !== validator.etag) return false;
+    if (validator.lastModified && respLm && respLm !== validator.lastModified) return false;
+    return true;
   }
-  return true;
+  if (validator.lastModified) {
+    // When Last-Modified is the sole validator, it MUST remain present and identical on every chunk.
+    if (!respLm || respLm !== validator.lastModified) return false;
+    if (respEtag && strongEtag.test(respEtag)) {
+      if (validator.observedEtag && respEtag !== validator.observedEtag) return false;
+      validator.observedEtag = respEtag;
+    }
+    return true;
+  }
+  return false;
 }
 
 async function rangeSliceSha256(filePath, offset, length) {
@@ -188,20 +220,13 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
     const size = Number(/^bytes 0-0\/(\d+)$/.exec(response.headers.get('content-range'))?.[1]);
     const rawEtag = response.headers.get('etag');
     const lastModified = response.headers.get('last-modified');
-    const hasStrongEtag = Boolean(rawEtag && strongEtag.test(rawEtag));
-    const validator = hasStrongEtag
-      ? { etag: rawEtag, ifRange: rawEtag, key: rawEtag }
-      : lastModified
-        ? { lastModified, ifRange: lastModified, key: `lm:${lastModified}` }
-        : { key: `size:${size}` };
+    const validator = buildStrictValidator(rawEtag, lastModified);
     if (expectedSize !== undefined && size !== expectedSize) {
       response.body.destroy();
       return null;
     }
-    const acceptRanges = (response.headers.get('accept-ranges') || '').toLowerCase();
-    const canParallel = Number.isSafeInteger(size) && size >= minimumParallelSize &&
-      validRange(response, 0, 0, size, validator) &&
-      (hasStrongEtag || Boolean(lastModified) || acceptRanges === 'bytes' || response.status === 206);
+    const canParallel = Boolean(validator) && Number.isSafeInteger(size) && size >= minimumParallelSize &&
+      validRange(response, 0, 0, size, validator);
     if (!canParallel) {
       if (stageFull && response.status === 206 && Number.isSafeInteger(size) && size > 0) {
         response.body.destroy();
@@ -303,9 +328,10 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
         savedBytes,
       });
     }
+    const completedRates = [];
     function medianPeerThroughput(exclude) {
       const now = performance.now();
-      const rates = [];
+      const rates = [...completedRates];
       for (const t of activeTasks) {
         if (t === exclude) continue;
         const dt = now - t.startedAt;
@@ -335,6 +361,8 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
       });
     }
     function stealTailTask() {
+      // Strictly respect server throttling: never split ranges to amplify load while throttled.
+      if (isHostRecentlyThrottled(target.host)) return null;
       const now = performance.now();
       const medianRate = medianPeerThroughput(null);
       let victim = null;
@@ -346,8 +374,10 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
         const idleMs = now - t.lastDataAt;
         const rate = ageMs > 0 ? (t.bytesInTask * 1000) / ageMs : 0;
         const etaMs = rate > 0 ? (remaining * 1000) / rate : Infinity;
+        // Split only on genuine stall (>= 2.5s idle) or when sibling chunks proved fast network (>= 256 KB/s)
+        // while this socket is lagging far behind. Avoid needless splits on uniformly low-bandwidth networks.
         const lagging = idleMs >= 2500 ||
-          (ageMs >= splitTriggerMs && ((medianRate > 0 && rate < medianRate * 0.35) || (rate < 512 * 1024 && etaMs >= 4000)));
+          (ageMs >= splitTriggerMs && medianRate >= 256 * 1024 && rate < medianRate * 0.35 && etaMs >= 4000);
         if (lagging && remaining > bestRemaining) {
           victim = t;
           bestRemaining = remaining;
@@ -435,6 +465,10 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
                   continue;
                 }
                 if (exactSource) enforceExactResponse(part);
+                if (part.headers.get('cf-mitigated') === 'challenge' || accessDeniedStatuses.has(part.status)) {
+                  const accessErr = ctx.accessError(part.status, part.headers, 'byte-range');
+                  throw accessErr || new ApiError('MEDIA_ACCESS_RESTRICTED', `媒体服务器拒绝访问（HTTP ${part.status}）`, part.status);
+                }
                 if (part.status === 429) {
                   const waitSec = parseRetryAfterSeconds(part.headers.get('retry-after'), 4);
                   recordHostThrottle(target.host, waitSec);
@@ -452,6 +486,11 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
                     recordHostFailure(target.host);
                     recordHostEvent(target.host, 'reconnect');
                     continue;
+                  }
+                  if (checkpoint?.directory) {
+                    // Wipe stale checkpoint immediately on resource version change (200/416/validator change)
+                    // so bytes from two different resource versions can never be mixed.
+                    await rm(checkpoint.directory, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
                   }
                   throw new Error('Unexpected range response');
                 }
@@ -488,15 +527,15 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
                     savedBytes,
                   });
                   await paceBandwidth(bytesWritten, transferSignal);
-                  // Active degraded-route eviction: if this socket crawls far below peer median or < 96 KB/s for 4s, refresh TCP route.
+                  // Peer-relative degraded-route eviction: only evict a slow socket when sibling chunks on this
+                  // transfer proved a fast network (>= 256 KB/s) and host is not throttled. Never thrash steady low-bandwidth links.
                   const now = performance.now();
-                  if (now - slowCheckAt >= 4000 && (task.end - task.position + 1) >= 512 * 1024) {
+                  if (now - slowCheckAt >= 4000 && (task.end - task.position + 1) >= 512 * 1024 && !isHostRecentlyThrottled(target.host)) {
                     const localRate = ((task.bytesInTask - slowCheckBytes) * 1000) / (now - slowCheckAt);
                     const peerMedian = medianPeerThroughput(task);
                     slowCheckAt = now;
                     slowCheckBytes = task.bytesInTask;
-                    if (localRate < 96 * 1024 && (peerMedian === 0 || peerMedian > 256 * 1024) ||
-                        peerMedian > 256 * 1024 && localRate < Math.min(96 * 1024, peerMedian * 0.12)) {
+                    if (peerMedian >= 256 * 1024 && localRate < Math.min(96 * 1024, peerMedian * 0.15)) {
                       useFreshSocket = true;
                       recordHostEvent(target.host, 'reconnect');
                       break;
@@ -511,9 +550,12 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
                     useFreshSocket = true;
                     recordHostEvent(target.host, 'reconnect');
                   } else {
+                    const durationMs = Math.max(1, performance.now() - reqStarted);
+                    completedRates.push((progressed * 1000) / durationMs);
+                    if (completedRates.length > 32) completedRates.shift();
                     recordHostSuccess(target.host, {
                       bytes: progressed,
-                      durationMs: Math.max(1, performance.now() - reqStarted),
+                      durationMs,
                     });
                   }
                 } else if (task.position <= task.end) {

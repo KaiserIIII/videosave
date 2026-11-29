@@ -53,6 +53,7 @@ function getHostState(host, initialCwnd = 8) {
       failures: 0,
       consecutiveFailures: 0,
       throttles: 0,
+      lastThrottleAt: 0,
       reconnects: 0,
       hedges: 0,
       splits: 0,
@@ -90,6 +91,13 @@ export function checkHostBackoff(host) {
   if (!state) return 0;
   const remainingMs = state.retryUntil - Date.now();
   return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+}
+
+export function isHostRecentlyThrottled(host, windowMs = 15_000) {
+  const state = hostStates.get(host);
+  if (!state) return false;
+  const now = Date.now();
+  return state.retryUntil > now || (state.lastThrottleAt > 0 && now - state.lastThrottleAt < windowMs);
 }
 
 export function recordHostSuccess(host, { latencyMs = 0, bytes = 0, durationMs = 0 } = {}) {
@@ -141,6 +149,7 @@ export function computeSlowTailDeadlineMs(host, floorMs = 5000, ceilingMs = 25_0
 export function recordHostThrottle(host, retryAfterSec = 5) {
   const state = getHostState(host);
   state.throttles++;
+  state.lastThrottleAt = Date.now();
   state.cwnd = Math.max(state.minCwnd, Math.floor(state.cwnd / 2));
   const waitSec = parseRetryAfterSeconds(retryAfterSec, 5);
   state.retryUntil = Math.max(state.retryUntil, Date.now() + waitSec * 1000);

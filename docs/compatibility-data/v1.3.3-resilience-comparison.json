@@ -1,0 +1,139 @@
+{
+  "version": "1.3.3",
+  "baselineVersion": "1.3.2",
+  "generatedAt": "2026-11-29T07:54:55.958Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.19.0",
+    "controlledLocalFixture": true,
+    "honestDisclosure": "Controlled local-server measurements verify resilience, validator compatibility, and tail recovery under the exact conditions listed; they do not claim universal speed multipliers across all public websites."
+  },
+  "summary": {
+    "scenarios": 4,
+    "v132Passed": 3,
+    "v133Passed": 4
+  },
+  "comparisons": [
+    {
+      "scenario": "healthy-etag-32mb",
+      "description": "Healthy strong-ETag 32 MiB direct MP4 (8 connections) — baseline parity",
+      "sizeMiB": 32,
+      "connections": 8,
+      "v132": {
+        "version": "v1.3.2",
+        "success": true,
+        "error": null,
+        "elapsedMs": 181,
+        "speedMBps": 176.8,
+        "peakRssMiB": 172.6,
+        "serverRequests": 9,
+        "bytesServed": 33554433,
+        "duplicateBytes": 1,
+        "integrityVerified": true
+      },
+      "v133": {
+        "version": "v1.3.3",
+        "success": true,
+        "error": null,
+        "elapsedMs": 170,
+        "speedMBps": 188.24,
+        "peakRssMiB": 193.2,
+        "serverRequests": 9,
+        "bytesServed": 33554433,
+        "duplicateBytes": 1,
+        "integrityVerified": true
+      }
+    },
+    {
+      "scenario": "last-modified-cdn-16mb",
+      "description": "Last-Modified-only 16 MiB CDN (no strong ETag, 1.28 MiB/s per-socket cap, 8 connections, stageFull=true)",
+      "sizeMiB": 16,
+      "connections": 8,
+      "v132": {
+        "version": "v1.3.2",
+        "success": true,
+        "error": null,
+        "elapsedMs": 15898,
+        "speedMBps": 1.01,
+        "peakRssMiB": 201.4,
+        "serverRequests": 2,
+        "bytesServed": 16777217,
+        "duplicateBytes": 1,
+        "integrityVerified": true
+      },
+      "v133": {
+        "version": "v1.3.3",
+        "success": true,
+        "error": null,
+        "elapsedMs": 2021,
+        "speedMBps": 7.92,
+        "peakRssMiB": 186.4,
+        "serverRequests": 9,
+        "bytesServed": 16777217,
+        "duplicateBytes": 1,
+        "integrityVerified": true
+      }
+    },
+    {
+      "scenario": "flaky-fault-storm-24mb",
+      "description": "24 MiB direct MP4 with 1x 429 (Retry-After: 1s) + 3x 503 + 4x mid-body TCP resets (6 connections)",
+      "sizeMiB": 24,
+      "connections": 6,
+      "v132": {
+        "version": "v1.3.2",
+        "success": false,
+        "error": "returned null (parallel aborted or unsupported)",
+        "elapsedMs": 20,
+        "speedMBps": 0,
+        "peakRssMiB": 177.9,
+        "serverRequests": 7,
+        "bytesServed": 4259841,
+        "duplicateBytes": 0,
+        "integrityVerified": false
+      },
+      "v133": {
+        "version": "v1.3.3",
+        "success": true,
+        "error": null,
+        "elapsedMs": 1402,
+        "speedMBps": 17.12,
+        "peakRssMiB": 181.1,
+        "serverRequests": 15,
+        "bytesServed": 25165825,
+        "duplicateBytes": 1,
+        "integrityVerified": true
+      }
+    },
+    {
+      "scenario": "degraded-tail-16mb",
+      "description": "16 MiB direct MP4 where 1 of 4 connections degrades to 128 KB/s (controlled tail scenario)",
+      "sizeMiB": 16,
+      "connections": 4,
+      "v132": {
+        "version": "v1.3.2",
+        "success": true,
+        "error": null,
+        "elapsedMs": 33482,
+        "speedMBps": 0.48,
+        "peakRssMiB": 186.3,
+        "serverRequests": 5,
+        "bytesServed": 16777217,
+        "duplicateBytes": 1,
+        "integrityVerified": true
+      },
+      "v133": {
+        "version": "v1.3.3",
+        "success": true,
+        "error": null,
+        "elapsedMs": 17602,
+        "speedMBps": 0.91,
+        "peakRssMiB": 175.8,
+        "serverRequests": 6,
+        "bytesServed": 16777217,
+        "duplicateBytes": 1,
+        "integrityVerified": true
+      }
+    }
+  ]
+}

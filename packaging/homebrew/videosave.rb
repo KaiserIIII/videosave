@@ -1,8 +1,8 @@
 class Videosave < Formula
   desc "Local-first media downloader, browser companion, and native MCP server for AI agents"
   homepage "https://kaiseriiii.github.io/videosave/"
-  url "https://github.com/KaiserIIII/videosave/releases/download/v1.3.2/VideoSave-1.3.2-unix.tar.gz"
-  sha256 "6e22d33ba467f468cca28252ff176e9912e814b9c2c7224771dd9aa98ac02a51"
+  url "https://github.com/KaiserIIII/videosave/releases/download/v1.3.3/VideoSave-1.3.3-unix.tar.gz"
+  sha256 "93d1e81fc1b71fda2f704221e6016062d71113c3a4d5a036096bbecf5472ee62"
   license "MIT"
 
   depends_on "node@24"

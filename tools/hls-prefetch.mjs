@@ -10,7 +10,7 @@ import { createRequestContext } from './request-context.mjs';
 import { assertValidSegment, inspectEncryptedHlsSegment, inspectMediaFile, normalizeStagedSegment } from './media-inspector.mjs';
 import { negotiateQuality } from './quality-negotiator.mjs';
 import {
-  checkHostBackoff, computeBackoffMs, computeSlowTailDeadlineMs, isTransientNetworkError, paceBandwidth,
+  checkHostBackoff, computeBackoffMs, computeSlowTailDeadlineMs, isHostRecentlyThrottled, isTransientNetworkError, paceBandwidth,
   recordHostEvent, recordHostFailure, recordHostSuccess, recordHostThrottle, recommendedConcurrencyForHost,
 } from './rate-controller.mjs';
 
@@ -654,6 +654,8 @@ export async function prefetchHls(source, cookies, staging, signal, onProgress, 
 
     function scheduleBackup(checkNow = false) {
       if (transferSignal.aborted || backupsInFlight >= maxConcurrentBackups || !active.size) return;
+      // Never hedge extra requests against a host that is currently throttling us (429 Retry-After).
+      if (isHostRecentlyThrottled(selected.url.host)) return;
       const atTail = next === taggedSegments.length && active.size < workers;
       const hasBacklog = next < taggedSegments.length && active.size === workers && workers >= 4;
       if (!atTail && !hasBacklog) return;

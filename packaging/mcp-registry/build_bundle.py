@@ -1,4 +1,4 @@
-"""Package the verified VideoSave v1.3.2 release as an MCP bundle."""
+"""Package the verified VideoSave v1.3.3 release as an MCP bundle."""
 
 import argparse
 from hashlib import sha256
@@ -8,13 +8,13 @@ from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 
-RELEASE_SHA256 = "04514b12d0c3a776ea394881c7d502a43496a0eb96496f6eed4e5a9860ca64e4"
+RELEASE_SHA256 = "94172bb1ee43b8a326479a35c480cce6f6fe8c8fb3201e74fba8f6b4e3bafcae"
 MANIFEST_FILE = Path(__file__).with_name("manifest.json")
 
 
 def build_bundle(release_bytes):
     if sha256(release_bytes).hexdigest() != RELEASE_SHA256:
-        raise ValueError("Input does not match the official VideoSave v1.3.2 ZIP checksum.")
+        raise ValueError("Input does not match the official VideoSave v1.3.3 ZIP checksum.")
 
     manifest = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
     root = f"VideoSave-{manifest['version']}/"
@@ -42,7 +42,7 @@ def build_bundle(release_bytes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("release_zip", type=Path, help="official VideoSave-1.3.2.zip")
+    parser.add_argument("release_zip", type=Path, help="official VideoSave-1.3.3.zip")
     parser.add_argument("output", type=Path, help="output .mcpb archive")
     args = parser.parse_args()
     if args.output.suffix != ".mcpb":

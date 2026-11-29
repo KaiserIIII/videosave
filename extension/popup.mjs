@@ -784,7 +784,9 @@ function renderJob(job) {
     .filter(Boolean).join(' · ');
   if (description) row.append(element('p', 'details', description));
   const actions = element('div', 'actions');
-  if (job.state === 'downloading') actions.append(button(t('暂停'), 'quiet', () => request('pause', {id:job.id})));
+  if (job.state === 'downloading' || (job.state === 'processing' && job.browserRange)) {
+    actions.append(button(t('暂停'), 'quiet', () => request('pause', {id:job.id})));
+  }
   if (job.canResume && ['paused','failed'].includes(job.state)) {
     actions.append(button(t('继续'), 'quiet', () => request('resume', {id:job.id})));
   }

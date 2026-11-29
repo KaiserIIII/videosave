@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.3.3
+
+- **Download Resilience — Standalone Multi-Connection Acceleration, Auto-Reconnect, Adaptive Flow Control & Dynamic Slow-Tail Scheduling**:
+  - **Standalone Browser Multi-Connection Range Accelerator (`extension/range-download.mjs`, `extension/hls-file.mjs`)**: Enables disk-backed OPFS multi-connection HTTP Range acceleration (8 MiB–2 GiB) for direct media links even without pairing the local companion, with per-chunk SHA-256 verification, user pause/resume, Service Worker restart recovery, offline-to-online waiting, `QuotaExceededError` cleanup, and zero-residue OPFS teardown on completion, failure, or cancel.
+  - **P0 Strict RFC 9110 Validator Integrity (`extension/range-download.mjs`, `tools/range-prefetch.mjs`)**: Mandates either a strong `ETag` or a valid `Last-Modified` HTTP-date (`If-Range`) before parallelizing or resuming ranges — forbids unsafe size-only stitching. Detects same-size content changes, changed or disappearing `ETag`/`Last-Modified` headers, HTTP `200`, and HTTP `416` mid-transfer, immediately wiping partial checkpoints and falling back cleanly to single-connection full downloads so versions never mix.
+  - **Automatic Browser Interruption Reconnect & Adaptive Per-Host Concurrency (`extension/downloads.mjs`, `extension/popup.mjs`, `extension/locale.mjs`)**: Automatically resumes recoverable `NETWORK_*`/`SERVER_*`/`CRASH` browser download drops (`canResume: true`) with decorrelated jittered exponential backoff (up to 8 no-progress retries, resetting on >= 256 KB forward progress), refreshes half-open 0 B/s stalled sockets via `pause → resume`, wakes immediately on `online`, and enforces a dynamic per-host concurrency governor (capping single-CDN bursts to prevent connection storms while keeping cross-host downloads running up to the global concurrency limit). Permanent errors (`USER_CANCELED`, `FILE_NO_SPACE`, `SERVER_FORBIDDEN`, `SERVER_UNAUTHORIZED`, etc.) fail immediately with zero retry spam.
+  - **Dynamic Slow-Tail Scheduling, Rate-Limit Compliance & Proxy Compatibility (`tools/range-prefetch.mjs`, `tools/hls-prefetch.mjs`, `tools/rate-controller.mjs`)**: Adds IDM-style dynamic range tail splitting (Work-Stealing) and peer-relative degraded-route eviction (distinguishing uniformly low-bandwidth steady networks from single degraded sockets to prevent needless reconnects), shared per-host `429 Retry-After` backoff barriers that suppress tail splitting/hedging while throttled, immediate termination on HTTP `401/402/403/407/410/451` and Cloudflare challenges, proxy-safe `http.globalAgent` routing with `Connection: close` retry sockets, and up to 2 concurrent HLS tail hedges.
+  - **Verified Large-File Integrity & Controlled `v1.3.2` vs `v1.3.3` Comparison**:
+    - Verified **4.27 GiB** of fault-injected controlled local transfers (`docs/compatibility-data/v1.3.3-large-file-integrity.json`): concurrent 500 MiB (`Last-Modified`) + 700 MiB (`ETag`), 1 GiB, and **2.1 GiB (`2,254,450,745` bytes, > 2 GB)** with 4/4 exact byte-for-byte SHA-256 matches, max peak RSS **161.1 MiB**, and <= 0.0001% duplicate bytes.
+    - Controlled `v1.3.2` vs `v1.3.3` comparison (`docs/compatibility-data/v1.3.3-resilience-comparison.json`): identical baseline throughput on healthy strong-ETag files (170 ms vs 181 ms, 9 requests), 100% fault-storm recovery vs `v1.3.2` failure, safe `Last-Modified`-only CDN parallelization, and controlled slow-tail recovery without claiming universal public-site speedup multipliers.
+  - **Packaging & Store Safety**: Synchronizes BOM-free Winget (`RelativeFilePath: VideoSave-1.3.3\Start VideoSave.cmd`), Scoop, Homebrew, and MCP Registry manifests; leaves the separate `VideoSave Commons 1.0.0` browser store candidate package untouched.
+
+### 简体中文
+
+- **下载可靠性全面升级（v1.3.3 — Download Resilience）**：
+  - **独立浏览器多连接加速（`extension/range-download.mjs`）**：未配对本机服务时，对 8 MiB–2 GiB 且提供可靠 RFC 9110 校验器的直链媒体自动启用基于 OPFS 落盘的多连接并发下载，支持分片级 SHA-256 断点、用户暂停/继续、Service Worker 重启恢复、断网自动等待与取消/失败零残留清理。
+  - **P0 严格资源身份校验**：强制要求强 `ETag` 或有效 `Last-Modified`（`If-Range`），严禁仅凭文件大小并行拼接或跨进程续传；遇到同大小换版、`ETag`/`Last-Modified` 变化或消失、HTTP `200`/`416` 时立即清理旧分片并安全降级为单连接完整下载。
+  - **自动断点重连与按主机动态流控（`extension/downloads.mjs`）**：可恢复浏览器中断（`canResume: true`）自动按抖动指数退避调用 `downloads.resume()`（推进 ≥ 256 KB 自动重置计数），半开 0 B/s 停滞链路自动刷新重连，按域名动态限制单 CDN 并发防止连接风暴且不阻塞跨域并发；权限拒绝与磁盘空间不足立即终止不空转。
+  - **动态慢尾拆分、严格限流遵守与代理兼容（`tools/range-prefetch.mjs`、`tools/hls-prefetch.mjs`、`tools/rate-controller.mjs`）**：新增空闲高速 Worker 动态拆分滞后区间与基于同伴基准的劣化链路驱逐（区分长期低带宽稳态网络与单路劣化连接，避免无谓重连），全 Worker 共享 `429 Retry-After` 退避并在限流期抑制拆分/对冲，保留原生 `HTTP_PROXY` 代理兼容。
+  - **实测证据与透明边界**：完成 500 MiB + 700 MiB 并发、1 GiB 及 2.1 GiB（> 2 GB）共 4.27 GiB 故障注入大文件 SHA-256 校验（峰值内存 ≤ 161.1 MiB），并产出 `v1.3.2` vs `v1.3.3` 同条件对照数据（仅代表受控故障/校验场景，不宣称全网通用加速倍率）。
+
 ## 1.3.2
 
 - **Stability Patch (Browser & XHR-JSON Probe Reliability; Tag-Immutability Patch over Unpublished `v1.3.1` Tag)**:

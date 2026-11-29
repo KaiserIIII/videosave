@@ -211,7 +211,12 @@ async function checkBrowserDelivery(popup, worker, endpoint) {
   let fullRequests = 0;
   let responses = 0;
   let maximum = 0;
-  const serve = (req, res) => {
+  const hostCount = 9;
+  const perHostActive = Array(hostCount).fill(0);
+  const perHostMax = Array(hostCount).fill(0);
+  const hostCompleted = Array(hostCount).fill(0);
+  let server1StartedWhileServer0Active = false;
+  const makeServe = hostIdx => (req, res) => {
     if (req.url.startsWith('/range')) {
       const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '');
       if (!range) {
@@ -235,6 +240,9 @@ async function checkBrowserDelivery(popup, worker, endpoint) {
     }
     responses++;
     maximum = Math.max(maximum, responses);
+    perHostActive[hostIdx]++;
+    perHostMax[hostIdx] = Math.max(perHostMax[hostIdx], perHostActive[hostIdx]);
+    if (hostIdx === 1 && perHostActive[0] > 0) server1StartedWhileServer0Active = true;
     let offset = start;
     const timer = setInterval(() => {
       const next = Math.min(media.length, offset + Math.ceil(media.length / 12));
@@ -242,9 +250,14 @@ async function checkBrowserDelivery(popup, worker, endpoint) {
       offset = next;
       if (offset === media.length) res.end();
     }, 150);
-    res.once('close', () => { responses--; clearInterval(timer); });
+    res.once('close', () => {
+      responses--;
+      perHostActive[hostIdx]--;
+      if (offset === media.length) hostCompleted[hostIdx]++;
+      clearInterval(timer);
+    });
   };
-  const servers = Array.from({length:5}, () => createServer(serve));
+  const servers = Array.from({length:hostCount}, (_, idx) => createServer(makeServe(idx)));
   await Promise.all(servers.map(server => {
     server.listen(0, '127.0.0.1');
     return once(server, 'listening');
@@ -252,17 +265,39 @@ async function checkBrowserDelivery(popup, worker, endpoint) {
   try {
     const [source] = servers;
     const url = `http://127.0.0.1:${source.address().port}/separate.mp4`;
+
+    // Phase A: Per-host anti-storm throttling + cross-host fairness (6 same-host + 2 cross-host).
+    const sameHostBurst = [
+      ...Array.from({length:6}, (_, i) => `http://127.0.0.1:${servers[0].address().port}/slow-host0-${i}.mp4`),
+      ...Array.from({length:2}, (_, i) => `http://127.0.0.1:${servers[1].address().port}/slow-host1-${i}.mp4`),
+    ];
+    await popup.evaluate(`chrome.runtime.sendMessage({scope:'media-downloads',action:'enqueue',streams:
+      ${JSON.stringify(sameHostBurst)}.map((url,index)=>({url,title:'单源流控 '+index,kind:'mp4',
+        options:{accelerate:false,downloadFolder:'并发验证/单源限流'}}))})`);
+    await until(() => worker.evaluate(`chrome.storage.local.get('downloadJobs').then(({downloadJobs}) =>
+      downloadJobs.filter(job=>job.title.startsWith('单源流控') && job.state==='done').length===8)`));
+    assert.ok(perHostMax[0] >= 2 && perHostMax[0] <= 4, `expected same-host peak in [2..4], got ${perHostMax[0]}`);
+    assert.ok(perHostMax[1] >= 1 && perHostMax[1] <= 3, `expected cross-host peak in [1..3], got ${perHostMax[1]}`);
+    assert.equal(server1StartedWhileServer0Active, true, 'cross-host task must not be starved behind a capped host');
+    assert.equal((await readdir(path.join(browserOut,'并发验证','单源限流'))).length, 8);
+
+    // Phase B: Global concurrency ceiling (24) + multi-host parallelism + fairness across 9 hosts (25 tasks).
+    maximum = 0;
+    perHostMax.fill(0);
+    hostCompleted.fill(0);
     const urls = Array.from({length:25}, (_, index) =>
       `http://127.0.0.1:${servers[index % servers.length].address().port}/slow-burst-${index}.mp4`);
     await popup.evaluate(`chrome.runtime.sendMessage({scope:'media-downloads',action:'enqueue',streams:
       ${JSON.stringify(urls)}.map((url,index)=>({url,title:'并发测试 '+index,kind:'mp4',
-        options:{accelerate:false,downloadFolder:'并发验证'}}))})`);
+        options:{accelerate:false,downloadFolder:'并发验证/全局并发'}}))})`);
     await until(() => worker.evaluate(`chrome.storage.local.get('downloadJobs').then(({downloadJobs}) =>
       downloadJobs.filter(job=>job.title.startsWith('并发测试') && job.state==='done').length===25)`));
-    assert.equal(maximum, 24);
-    assert.equal((await readdir(path.join(browserOut,'并发验证'))).length, 25);
+    assert.equal(maximum, 24, `expected global peak 24 across 9 hosts, got ${maximum} (perHostMax=${JSON.stringify(perHostMax)})`);
+    assert.ok(perHostMax.every(m => m >= 2 && m <= 4), `expected every host capped in [2..4] with fairness: ${JSON.stringify(perHostMax)}`);
+    assert.equal(hostCompleted.reduce((sum, n) => sum + n, 0), 25);
+    assert.equal((await readdir(path.join(browserOut,'并发验证','全局并发'))).length, 25);
     maximum = 0;
-    console.log('Edge saved 25 downloads and observed a peak of 24 concurrent transfers');
+    console.log('Edge saved 25 downloads with dynamic per-host caps', perHostMax, 'and global peak of 24');
     await popup.evaluate(`(() => {
       for (const [key, value] of Object.entries({mode:'separate',quality:'360',concurrency:'1',audioFormat:'mp3',subtitles:'true'})) {
         const option = document.querySelector('#settings [data-option="'+key+'"]');

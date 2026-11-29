@@ -1,16 +1,16 @@
 # VideoSave MCP bundle
 
-VideoSave runs locally over stdio and requires Node.js 24 or newer. The MCP bundle includes the official v1.3.2 desktop release and its MIT license. Node.js is installed separately. FFmpeg and FFprobe support remuxing and verification. See the [MCP guide](../../docs/mcp.md) for optional platform download tools and browser integration.
+VideoSave runs locally over stdio and requires Node.js 24 or newer. The MCP bundle includes the official v1.3.3 desktop release and its MIT license. Node.js is installed separately. FFmpeg and FFprobe support remuxing and verification. See the [MCP guide](../../docs/mcp.md) for optional platform download tools and browser integration.
 
 ## Build and verify
 
-Download `VideoSave-1.3.2.zip` from the official [v1.3.2 release](https://github.com/KaiserIIII/videosave/releases/tag/v1.3.2). From the repository root, run the following command with CPython 3.9 or newer.
+Download `VideoSave-1.3.3.zip` from the official [v1.3.3 release](https://github.com/KaiserIIII/videosave/releases/tag/v1.3.3). From the repository root, run the following command with CPython 3.9 or newer.
 
 ```sh
-python packaging/mcp-registry/build_bundle.py VideoSave-1.3.2.zip dist/VideoSave-1.3.2-mcp.mcpb
+python packaging/mcp-registry/build_bundle.py VideoSave-1.3.3.zip dist/VideoSave-1.3.3-mcp.mcpb
 ```
 
-The builder checks the hash of the source ZIP. Match its output hash to `packages[0].fileSha256` in `server.json`. A client supporting MCPB can install the bundle locally. For other clients, extract the bundle and use `node` with the absolute path to the extracted `tools/mcp-server.mjs` as its argument. Invoke `get_version` to verify that the server reports `1.3.2`.
+The builder checks the hash of the source ZIP. Match its output hash to `packages[0].fileSha256` in `server.json`. A client supporting MCPB can install the bundle locally. For other clients, extract the bundle and use `node` with the absolute path to the extracted `tools/mcp-server.mjs` as its argument. Invoke `get_version` to verify that the server reports `1.3.3`.
 
 ## Registry publication
 
@@ -24,4 +24,4 @@ mcp-publisher login github
 mcp-publisher publish packaging/mcp-registry/server.json
 ```
 
-Confirm that the [Registry API](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) returns the `io.github.KaiserIIII/videosave` entry with version `1.3.2` and the expected asset URL.
+Confirm that the [Registry API](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) returns the `io.github.KaiserIIII/videosave` entry with version `1.3.3` and the expected asset URL.

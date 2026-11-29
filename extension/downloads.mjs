@@ -1,6 +1,6 @@
 import { browserApi, isFirefox } from './browser.mjs';
 import { canSaveHls, finishHls, prepareHls, releaseHls } from './hls-download.mjs';
-import { canSaveRange, finishRange, isDirectRangeKind, prepareRange, releaseRange } from './range-download.mjs';
+import { canSaveRange, finishRange, isDirectRangeKind, pauseRange, prepareRange, releaseRange } from './range-download.mjs';
 import { defaults, downloadFolder, readDownloadSettings } from './settings.mjs';
 
 export const activeStates = ['queued', 'starting', 'processing', 'downloading', 'paused'];
@@ -23,6 +23,7 @@ const PERMANENT_BROWSER_ERRORS = new Set([
   'FILE_VIRUS_INFECTED',
   'FILE_BLOCKED',
   'FILE_SECURITY_CHECK_FAILED',
+  'SERVER_BAD_CONTENT',
   'SERVER_UNAUTHORIZED',
   'SERVER_FORBIDDEN',
   'SERVER_CERT_PROBLEM',
@@ -228,12 +229,15 @@ async function transferRange(job, connection) {
   if (transfer.error) {
     await releaseRange(job);
     delete job.browserRange;
-    // If browser Range hit a non-auth transient snag before saving, gracefully fall back to auto-resuming native download.
-    if (!transfer.error.permanent || ![401, 403, 451].includes(transfer.error.status)) {
-      await startNative(job, connection);
-      return;
+    // Immediately stop on access denial (401/402/403/407/410/451) or disk exhaustion without retry/bypass.
+    if (transfer.error.accessDenied || transfer.error.noSpace ||
+        [401, 402, 403, 407, 410, 451].includes(transfer.error.status)) {
+      throw transfer.error;
     }
-    throw transfer.error;
+    // On resource-version change (200/416/ETag/Last-Modified mismatch) or transient non-auth snag,
+    // OPFS partial parts are already wiped above; fall back cleanly to single-connection native download.
+    await startNative(job, connection);
+    return;
   }
   job.percent = transfer.percent;
   job.bytes = transfer.bytes;
@@ -470,7 +474,9 @@ async function tick(state) {
         else if (job.browserRange) await transferRange(job, connection);
         else await transfer(job, connection, jobs);
       }
-      if (['downloading', 'paused'].includes(job.state)) await browserProgress(job, connection);
+      if (['downloading', 'paused'].includes(job.state) && job.files?.length) {
+        await browserProgress(job, connection);
+      }
     } catch (error) {
       job.note = error.message;
       if (job.browserHls) {
@@ -654,7 +660,14 @@ async function mutate({action, id, streams, settings}, state, remote) {
     await persist(jobs);
   }
   if (job && ['pause', 'resume'].includes(action)) {
-    if (action === 'resume' && job.state === 'failed') {
+    if (action === 'resume' && job.browserRange && !job.files?.length) {
+      job.canResume = false;
+      job.reconnecting = false;
+      delete job.reconnectAt;
+      job.state = 'processing';
+      job.note = '正在恢复多连接断点续传…';
+      prepareRange(job, refresh);
+    } else if (action === 'resume' && job.state === 'failed') {
       Object.assign(job, {state:'queued', resumePending:true, autoRetries:0, stallRecoveries:0, reconnecting:false, reconnectAt:undefined});
     } else if (action === 'resume') {
       await resumeFiles(job);
@@ -662,8 +675,16 @@ async function mutate({action, id, streams, settings}, state, remote) {
       delete job.reconnectAt;
       job.lastProgressAt = Date.now();
       job.state = 'downloading';
+    } else if (job.browserRange && job.state === 'processing') {
+      await pauseRange(job);
+      job.reconnecting = false;
+      delete job.reconnectAt;
+      job.speed = 0;
+      job.canResume = true;
+      job.state = 'paused';
+      job.note = '已暂停（已缓存分段，继续时断点续传）';
     } else {
-      await Promise.all(job.files.filter(Boolean).map(async file => {
+      await Promise.all((job.files ?? []).filter(Boolean).map(async file => {
         const [current] = await browserApi.downloads.search({id:file.id});
         if (current?.state === 'in_progress' && !current.paused) await browserApi.downloads.pause(file.id);
       }));
@@ -686,9 +707,17 @@ async function resumeFiles(job) {
 export function registerDownloads() {
   browserApi.runtime.onStartup.addListener(() => void serial(async () => {
     const state = await readState();
-    for (const job of state.jobs.filter(entry => entry.state === 'starting')) {
-      job.state = 'failed';
-      job.note = '浏览器已重启，请检查下载记录后重试';
+    for (const job of state.jobs) {
+      if (job.state === 'starting') {
+        job.state = 'failed';
+        job.note = '浏览器已重启，请检查下载记录后重试';
+      } else if (job.state === 'downloading' && job.rangeUrl) {
+        // Blob URLs do not survive a full browser restart; re-enter OPFS checkpoint recovery cleanly.
+        delete job.rangeUrl;
+        job.files = [];
+        job.state = 'processing';
+        job.note = '浏览器已重启，正在从校验断点恢复…';
+      }
     }
     await persist(state.jobs);
     await tick(state);

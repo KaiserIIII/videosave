@@ -1,7 +1,7 @@
 # Portable ZIP reference. WinGet rejects .cmd as a nested executable.
 # Submit the three manifests in setup/ to winget-pkgs.
 PackageIdentifier: KaiserIIII.VideoSave
-PackageVersion: 1.3.2
+PackageVersion: 1.3.3
 PackageLocale: en-US
 PackageName: VideoSave
 Publisher: VideoSave Contributors
@@ -20,11 +20,11 @@ Tags:
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
-  - RelativeFilePath: VideoSave-1.3.2\Start VideoSave.cmd
+  - RelativeFilePath: VideoSave-1.3.3\Start VideoSave.cmd
     PortableCommandAlias: videosave
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/KaiserIIII/videosave/releases/download/v1.3.2/VideoSave-1.3.2.zip
-    InstallerSha256: 04514B12D0C3A776EA394881C7D502A43496A0EB96496F6EED4E5A9860CA64E4
+    InstallerUrl: https://github.com/KaiserIIII/videosave/releases/download/v1.3.3/VideoSave-1.3.3.zip
+    InstallerSha256: 94172BB1EE43B8A326479A35C480CCE6F6FE8C8FB3201E74FBA8F6B4E3BAFCAE
 ManifestType: singleton
 ManifestVersion: 1.6.0

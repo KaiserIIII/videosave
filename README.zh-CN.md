@@ -4,22 +4,22 @@
 [![Latest Release](https://img.shields.io/github/v/release/KaiserIIII/videosave)](https://github.com/KaiserIIII/videosave/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](LICENSE)
 
-[English](README.md) · [官方产品网站](https://kaiseriiii.github.io/videosave/) · [下载 v1.3.2](https://github.com/KaiserIIII/videosave/releases/latest) · [Android 与鸿蒙指南](docs/android-harmonyos.md) · [安全审查报告](docs/security-audit-v1.3.1.md)
+[English](README.md) · [官方产品网站](https://kaiseriiii.github.io/videosave/) · [下载 v1.3.3](https://github.com/KaiserIIII/videosave/releases/latest) · [Android 与鸿蒙指南](docs/android-harmonyos.md) · [安全审查报告](docs/security-audit-v1.3.1.md)
 
-[更新日志](CHANGELOG.md#132) · [AI 与 CLI 实战手册](docs/ai-recipes.zh-CN.md) · [DSH 接入指南](docs/dsh-guide.zh-CN.md) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) · [常见问题](docs/faq.md) · [兼容性实测](docs/compatibility-report.zh-CN.md) · [社区讨论](https://github.com/KaiserIIII/videosave/discussions) · [反馈问题](https://github.com/KaiserIIII/videosave/issues/new/choose)
+[更新日志](CHANGELOG.md#133) · [AI 与 CLI 实战手册](docs/ai-recipes.zh-CN.md) · [DSH 接入指南](docs/dsh-guide.zh-CN.md) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) · [常见问题](docs/faq.md) · [兼容性实测](docs/compatibility-report.zh-CN.md) · [社区讨论](https://github.com/KaiserIIII/videosave/discussions) · [反馈问题](https://github.com/KaiserIIII/videosave/issues/new/choose)
 
-扫描网页视频、实测验证可用画质并高速可靠保存。视频快存免费开源、本地优先、**零 npm 第三方依赖**。**v1.3.2**（基于 `v1.3.1` 实测基线的稳定性修缮版，修复 MV3 Service Worker 就绪态与 XHR-JSON 响应收尾竞争）提供内置 **Bilibili 原生下载引擎**（无需安装 `yt-dlp`，**11/11 真实公网视频完整下载并经 FFprobe + 解码验证 100% 通过，11/11 画质协商与成片完全一致，严格拒绝不满足的 `exact:HEIGHT`**）、Internet Archive / Wikimedia Commons 原生适配器、经 **Android 16 模拟器端到端实测** 的 Android 静态 DASH `MediaMuxer` 与历史备份迁移、统一 `quick`/`standard`/`deep` 验证等级、加固 DSH-12 递归 OS 审计、含同并发对照组的公平 3 轮竞品基准、Windows 图形化 `Setup.exe` / 真离线便携包、Linux x64/ARM64 全自动校验自举（Node 24 + FFmpeg 8.1 + yt-dlp）、本机管理中心（`/console`）与 27 个 MCP 工具。
+扫描网页视频、实测验证可用画质并高速可靠保存。视频快存免费开源、本地优先、**零 npm 第三方依赖**。**v1.3.3（Download Resilience）**聚焦真实高并发与弱网下载稳定性，新增**独立浏览器多连接加速**（OPFS 分片级 SHA-256 断点与强 `ETag`/`Last-Modified` 严格校验）、**自动断点重连与半开停滞刷新**、**按域名自适应流控**及**动态慢尾拆分（Work-Stealing）**（严格遵守 `Retry-After` 与访问拒绝边界，区分低带宽稳态网络与劣化链路），已完成 500 MiB / 700 MiB / 1 GiB / 2.1 GiB（> 2 GB）共 4.27 GiB 故障注入大文件 SHA-256 核验（峰值内存 ≤ 161.1 MiB，[v1.3.3-large-file-integrity.json](docs/compatibility-data/v1.3.3-large-file-integrity.json)）与 `v1.3.2` vs `v1.3.3` 同条件对照实测（[v1.3.3-resilience-comparison.json](docs/compatibility-data/v1.3.3-resilience-comparison.json)）。完整继承内置 **Bilibili 原生下载引擎**（**11/11 真实公网视频 100% 验证且画质协商一致**）、Internet Archive / Wikimedia Commons 原生适配器、经 **Android 16 模拟器端到端实测** 的 Android 静态 DASH `MediaMuxer`、加固 DSH-12 递归 OS 审计、Windows 图形化 `Setup.exe` / 离线便携包、Linux 自举与 `.deb`、本机管理中心（`/console`）与 27 个 MCP 工具。
 
 ## 平台支持矩阵
 
 | 平台 | 发行文件 | 支持状态 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows x64** | `VideoSave-1.3.2-Setup.exe`、`VideoSave-1.3.2-win-x64-offline.zip`、`VideoSave-1.3.2.zip` | **正式支持（未签名）** | 图形化向导（免管理员、不改 PATH），已通过无依赖与断网离线实测；暂未配置付费 Authenticode 证书 |
-| **Linux (x64 / ARM64)** | `videosave_1.3.2-1_all.deb`、`VideoSave-1.3.2-unix.tar.gz` | **正式支持** | 修订版 DEB 已在 x64 环境实测安装与卸载。Linux 启动器可校验引导 Node.js、FFmpeg 与 yt-dlp。 |
-| **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.2-unix.tar.gz`（含 `Launch VideoSave.command`） | **正式支持（未公证）** | 自动校验引导 Node.js 24 LTS 与 yt-dlp；ARM64 已通过 macOS 15 CI 验证；未含 Apple Developer 公证 |
-| **Android 8–16 / 鸿蒙 4.x** | `VideoSave-1.3.2-android-debug.apk` | **测试版 (Beta)** | 独立 APK，免 Root/Termux（内置 Bilibili / 静态 DASH `MediaMuxer` / 严格 416 / JSON 备份导出，24/24 JVM 单测 + Android 16 模拟器实测通过）；正式签名待配置密钥，华为 Mate 60 Pro 待真机验收，详见 [Android 与鸿蒙指南](docs/android-harmonyos.md) |
+| **Windows x64** | `VideoSave-1.3.3-Setup.exe`、`VideoSave-1.3.3-win-x64-offline.zip`、`VideoSave-1.3.3.zip` | **正式支持（未签名）** | 图形化向导（免管理员、不改 PATH），已通过无依赖与断网离线实测；暂未配置付费 Authenticode 证书 |
+| **Linux (x64 / ARM64)** | `videosave_1.3.3_all.deb`、`VideoSave-1.3.3-unix.tar.gz` | **正式支持** | 确定性 DEB 安装包与 Linux 启动器（自动校验引导 Node.js 24、FFmpeg 8.1 与 yt-dlp） |
+| **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.3-unix.tar.gz`（含 `Launch VideoSave.command`） | **正式支持（未公证）** | 自动校验引导 Node.js 24 LTS 与 yt-dlp；ARM64 已通过 macOS 15 CI 验证；未含 Apple Developer 公证 |
+| **Android 8–16 / 鸿蒙 4.x** | `VideoSave-1.3.3-android-debug.apk` | **测试版 (Beta)** | 独立 APK，免 Root/Termux（内置 Bilibili / 静态 DASH `MediaMuxer` / 严格 416 / JSON 备份导出，24/24 JVM 单测 + Android 16 模拟器实测通过）；正式签名待配置密钥，华为 Mate 60 Pro 待真机验收，详见 [Android 与鸿蒙指南](docs/android-harmonyos.md) |
 | **HarmonyOS NEXT (5.0+)** | — | **计划支持** | 纯血鸿蒙不支持原生 APK，ArkTS/ArkUI 路线图见 [docs/android-harmonyos.md](docs/android-harmonyos.md) |
-| **浏览器扩展** | `VideoSave-1.3.2-extension.zip`、`VideoSave-1.3.2-firefox.zip`、`VideoSave-1.3.2-android-dev.zip` | **本地加载 / 开发版** | 商店上架待完成。Firefox 桌面版可临时加载，Android 使用单独的开发包。 |
+| **浏览器扩展** | `VideoSave-1.3.3-extension.zip`、`VideoSave-1.3.3-firefox.zip`、`VideoSave-1.3.3-android-dev.zip` | **本地加载 / 开发版** | 本地直接安装归档。商店候选包 `VideoSave Commons 1.0.0` 独立存放于 `packaging/stores/edition/` 且保持不动。 |
 
 ![本机管理中心 /console](docs/screenshots/console-desktop.png)
 
@@ -76,7 +76,7 @@ DeepSeek Harness 可使用 `Start VideoSave.cmd -McpConfig` 生成独立配置�
 - 支持按字节范围引用同一个媒体文件的兼容 HLS 清单。视频快存请求所需片段，校验响应范围后再合并。
 - 下载使用独立分片地址的 HLS 时，重载扩展会保留已完成的分片。播放清单一致时，队列从未完成的分片继续。
 - 配对本机服务可下载 DASH 和带独立音轨的 HLS、降低分辨率、转换为 MP4 或 MKV、保留兼容内嵌字幕，或单独保存 M4A/MP3 音轨。
-- 任务并发可设为 1–64，默认 24。满足强 ETag、有效 HTTP Range 和至少 8 MiB 条件的直链可用 4、8 或 12 条连接。符合条件的 HLS 点播也会并行下载分片。
+- 任务并发可设为 1–64（默认 24），并配备按域名自适应流控防止单 CDN 连接风暴同时保持跨域并行。满足强 `ETag` 或有效 `Last-Modified`（`If-Range`）校验且 ≥ 8 MiB 的直链在独立浏览器模式下即可启用 OPFS 分片级 SHA-256 多连接加速（8 MiB–2 GiB），配对本机服务后支持 4/8/12 路连接、动态慢尾拆分与 > 2 GB 大文件流式落盘，并在瞬时断连时自动断点重连、版本变化时安全降级。符合条件的 HLS 点播也会并行下载分片。
 
 请保存你有权限下载的内容。DRM 视频和未提供可用媒体源的播放器超出当前支持范围。
 

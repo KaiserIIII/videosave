@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: KaiserIIII.VideoSave
-PackageVersion: 1.3.2
+PackageVersion: 1.3.3
 PackageLocale: en-US
 Publisher: VideoSave Contributors
 PublisherUrl: https://github.com/KaiserIIII/videosave
@@ -9,7 +9,7 @@ PackageUrl: https://kaiseriiii.github.io/videosave/
 License: MIT
 LicenseUrl: https://github.com/KaiserIIII/videosave/blob/main/LICENSE
 ShortDescription: Local-first open-source media downloader and browser companion.
-ReleaseNotesUrl: https://github.com/KaiserIIII/videosave/releases/tag/v1.3.2
+ReleaseNotesUrl: https://github.com/KaiserIIII/videosave/releases/tag/v1.3.3
 Tags:
   - video-downloader
   - hls

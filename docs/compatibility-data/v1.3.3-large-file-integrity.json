@@ -1,0 +1,114 @@
+{
+  "version": "1.3.3",
+  "generatedAt": "2026-11-29T07:55:42.598Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.19.0",
+    "controlledLocalServer": true
+  },
+  "summary": {
+    "totalCases": 4,
+    "passed": 4,
+    "totalVerifiedBytes": 4586483769,
+    "totalVerifiedGiB": 4.27,
+    "maxPeakRssMiB": 161.1,
+    "maxDuplicatePct": 0.0001
+  },
+  "results": [
+    {
+      "label": "concurrent-500mb-lm-faults",
+      "sizeBytes": 524288000,
+      "sizeMiB": 500,
+      "connections": 6,
+      "validator": "last-modified",
+      "elapsedMs": 4193,
+      "throughputMBps": 119.25,
+      "sha256": "28f01704fa2aba07006ebfcbcbd79f202718c5ac81815d49c106ed9e5d720efa",
+      "sha256Match": true,
+      "serverRequests": 38,
+      "bytesServed": 524288573,
+      "duplicateBytes": 573,
+      "duplicatePct": 0.0001,
+      "injectedFaults": {
+        "tcpDrops": 3,
+        "http503": 2,
+        "http429": 0
+      },
+      "recordedReconnects": 5,
+      "peakRssMiB": 150.4,
+      "peakHeapMiB": 10.4,
+      "concurrentGroupElapsedMs": 8374
+    },
+    {
+      "label": "concurrent-700mb-etag-faults",
+      "sizeBytes": 734003200,
+      "sizeMiB": 700,
+      "connections": 6,
+      "validator": "strong-etag",
+      "elapsedMs": 6802,
+      "throughputMBps": 102.91,
+      "sha256": "00490fba57bda1b618a2e48c3ec228a45f6a0e8444d91d1158ab2042afa02907",
+      "sha256Match": true,
+      "serverRequests": 50,
+      "bytesServed": 734003729,
+      "duplicateBytes": 529,
+      "duplicatePct": 0.0001,
+      "injectedFaults": {
+        "tcpDrops": 3,
+        "http503": 1,
+        "http429": 1
+      },
+      "recordedReconnects": 5,
+      "peakRssMiB": 157.2,
+      "peakHeapMiB": 11.2,
+      "concurrentGroupElapsedMs": 8374
+    },
+    {
+      "label": "single-1gb-faults",
+      "sizeBytes": 1073741824,
+      "sizeMiB": 1024,
+      "connections": 8,
+      "validator": "strong-etag",
+      "elapsedMs": 5267,
+      "throughputMBps": 194.42,
+      "sha256": "fce60738d34e9dd55de9107f82b2892867f888ca70ade8a4d7e51351ee9ec7e6",
+      "sha256Match": true,
+      "serverRequests": 72,
+      "bytesServed": 1073742390,
+      "duplicateBytes": 566,
+      "duplicatePct": 0.0001,
+      "injectedFaults": {
+        "tcpDrops": 4,
+        "http503": 2,
+        "http429": 1
+      },
+      "recordedReconnects": 7,
+      "peakRssMiB": 161.1,
+      "peakHeapMiB": 10.8
+    },
+    {
+      "label": "single-2.1gib-over2gb-faults",
+      "sizeBytes": 2254450745,
+      "sizeMiB": 2150.01,
+      "connections": 8,
+      "validator": "strong-etag",
+      "elapsedMs": 8041,
+      "throughputMBps": 267.38,
+      "sha256": "8f0f783d90f937acb0bab7e73352dbd0b6f66e7591306bd8859d3a413b1035fe",
+      "sha256Match": true,
+      "serverRequests": 143,
+      "bytesServed": 2254451808,
+      "duplicateBytes": 1063,
+      "duplicatePct": 0,
+      "injectedFaults": {
+        "tcpDrops": 4,
+        "http503": 2,
+        "http429": 1
+      },
+      "recordedReconnects": 7,
+      "peakRssMiB": 157.1,
+      "peakHeapMiB": 11.4
+    }
+  ]
+}
