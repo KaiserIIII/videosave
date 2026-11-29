@@ -29,6 +29,8 @@ assertCond(new RegExp(`^## ${version.replace(/\./g, '\\.')}\\b`, 'm').test(chang
 for (const rel of [
   'packaging/winget/KaiserIIII.VideoSave.yaml',
   'packaging/winget/setup/KaiserIIII.VideoSave.yaml',
+  'packaging/winget/setup/KaiserIIII.VideoSave.installer.yaml',
+  'packaging/winget/setup/KaiserIIII.VideoSave.locale.en-US.yaml',
   'packaging/scoop/videosave.json',
   'packaging/homebrew/videosave.rb',
   'packaging/mcp-registry/server.json',

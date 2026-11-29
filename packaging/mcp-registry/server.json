@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.kaiseriiii/videosave",
+  "name": "io.github.KaiserIIII/videosave",
   "title": "VideoSave",
   "description": "Local MCP server for probing and saving authorized media with resumable downloads.",
   "version": "1.3.2",

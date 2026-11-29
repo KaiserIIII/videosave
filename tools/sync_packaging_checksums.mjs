@@ -46,10 +46,17 @@ const targets = [
   },
   ...(setupSha ? [{
     rel: 'packaging/winget/setup/KaiserIIII.VideoSave.yaml',
+    render: prev => prev.replace(/PackageVersion:\s*\S+/g, `PackageVersion: ${version}`),
+  }, {
+    rel: 'packaging/winget/setup/KaiserIIII.VideoSave.installer.yaml',
     render: prev => prev
       .replace(/PackageVersion:\s*\S+/g, `PackageVersion: ${version}`)
       .replace(/\/releases\/download\/v[^/]+\/VideoSave-[^/\s]+-Setup\.exe/g, `/releases/download/v${version}/${setupName}`)
-      .replace(/InstallerSha256:\s*[0-9a-fA-F]{64}/g, `InstallerSha256: ${setupSha.toUpperCase()}`)
+      .replace(/InstallerSha256:\s*[0-9a-fA-F]{64}/g, `InstallerSha256: ${setupSha.toUpperCase()}`),
+  }, {
+    rel: 'packaging/winget/setup/KaiserIIII.VideoSave.locale.en-US.yaml',
+    render: prev => prev
+      .replace(/PackageVersion:\s*\S+/g, `PackageVersion: ${version}`)
       .replace(/ReleaseNotesUrl:\s*\S+/g, `ReleaseNotesUrl: https://github.com/KaiserIIII/videosave/releases/tag/v${version}`),
   }] : []),
   {

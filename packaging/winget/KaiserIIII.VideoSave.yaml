@@ -1,5 +1,5 @@
 # Portable ZIP reference. WinGet rejects .cmd as a nested executable.
-# Submit setup/KaiserIIII.VideoSave.yaml to winget-pkgs.
+# Submit the three manifests in setup/ to winget-pkgs.
 PackageIdentifier: KaiserIIII.VideoSave
 PackageVersion: 1.3.2
 PackageLocale: en-US
