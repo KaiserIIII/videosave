@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,9 +34,15 @@ function userConfiguredOutDir() {
   const stateDir = process.env.LOCALAPPDATA || path.join(os.homedir(), '.config');
   const realDb = path.join(stateDir, 'VideoSave', 'settings.sqlite');
   if (!existsSync(realDb)) return null;
+  let tmpDir;
   let db;
   try {
-    db = new DatabaseSync(realDb, { readOnly: true, timeout: 1000 });
+    // Open a private temp copy so SQLite WAL/SHM initialization never mutates the real settings.sqlite-shm mtime.
+    tmpDir = mkdtempSync(path.join(os.tmpdir(), 'vs-ro-db-'));
+    const tmpDb = path.join(tmpDir, 'settings.sqlite');
+    copyFileSync(realDb, tmpDb);
+    if (existsSync(realDb + '-wal')) copyFileSync(realDb + '-wal', tmpDb + '-wal');
+    db = new DatabaseSync(tmpDb, { readOnly: true, timeout: 1000 });
     const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='preferences'").get();
     if (!hasTable) return null;
     const row = db.prepare("SELECT value FROM preferences WHERE scope='download' AND name='outDir'").get();
@@ -45,6 +51,7 @@ function userConfiguredOutDir() {
     return null;
   } finally {
     try { db?.close(); } catch {}
+    if (tmpDir) try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -65,8 +72,7 @@ async function directorySnapshot(dir) {
   return files;
 }
 
-export async function snapshotRealDownloadDirs() {
-  const dirs = realDownloadDirectories();
+export async function snapshotRealDownloadDirs(dirs = realDownloadDirectories()) {
   const snapshots = new Map();
   for (const dir of dirs) snapshots.set(dir, await directorySnapshot(dir));
   return snapshots;
@@ -116,10 +122,11 @@ export async function createTestSandbox(label = 'run') {
   };
   await Promise.all(Object.values(dirs).map(dir => mkdir(dir, { recursive: true })));
   const settingsFile = path.join(dirs.dbDir, 'settings.sqlite');
-  const realBefore = await snapshotRealDownloadDirs();
+  const protectedDirs = realDownloadDirectories();
+  const realBefore = await snapshotRealDownloadDirs(protectedDirs);
   const fsMonitor = await startFsAuditMonitor({
     sandboxRoot: root,
-    protectedDirs: realDownloadDirectories(),
+    protectedDirs,
     label: safeLabel,
   });
   let stoppedAudit = null;
@@ -197,7 +204,7 @@ export async function createTestSandbox(label = 'run') {
     for (const dir of scanDirs) {
       await listFilesRecursive(dir, writtenFiles);
     }
-    const realDirs = realDownloadDirectories();
+    const realDirs = protectedDirs;
     const isInside = (parent, child) => {
       const rel = path.relative(path.resolve(parent), path.resolve(child));
       return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));

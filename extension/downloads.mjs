@@ -1,5 +1,6 @@
 import { browserApi, isFirefox } from './browser.mjs';
 import { canSaveHls, finishHls, prepareHls, releaseHls } from './hls-download.mjs';
+import { canSaveRange, finishRange, isDirectRangeKind, prepareRange, releaseRange } from './range-download.mjs';
 import { defaults, downloadFolder, readDownloadSettings } from './settings.mjs';
 
 export const activeStates = ['queued', 'starting', 'processing', 'downloading', 'paused'];
@@ -7,9 +8,86 @@ export const endpointDefault = 'http://127.0.0.1:8765';
 
 const storage = browserApi.storage.local;
 const alarm = 'media-download-queue';
+const MAX_AUTO_RESUME_RETRIES = 8;
+const MAX_AUTO_FRESH_RESTARTS = 2;
+const MAX_STALL_RECOVERIES = 6;
+const STALL_IDLE_MS = 22_000;
+const PROGRESS_RESET_BYTES = 256 * 1024;
+const PERMANENT_BROWSER_ERRORS = new Set([
+  'USER_CANCELED',
+  'USER_SHUTDOWN',
+  'FILE_ACCESS_DENIED',
+  'FILE_NO_SPACE',
+  'FILE_NAME_TOO_LONG',
+  'FILE_TOO_LARGE',
+  'FILE_VIRUS_INFECTED',
+  'FILE_BLOCKED',
+  'FILE_SECURITY_CHECK_FAILED',
+  'SERVER_UNAUTHORIZED',
+  'SERVER_FORBIDDEN',
+  'SERVER_CERT_PROBLEM',
+]);
+
+// Per-host dynamic concurrency governor prevents stress-test connection storms against one CDN origin.
+const hostPolicies = new Map();
 let processingTimer;
 let actions = Promise.resolve();
 let refreshQueued = false;
+
+function hostKeyOf(urlString) {
+  try { return new URL(urlString).host.toLowerCase(); }
+  catch { return ''; }
+}
+
+function getHostPolicy(host) {
+  if (!host) return { limit: 3, successes: 0, disruptions: 0, cooldownUntil: 0 };
+  let policy = hostPolicies.get(host);
+  if (!policy) {
+    if (hostPolicies.size >= 128) hostPolicies.delete(hostPolicies.keys().next().value);
+    policy = { limit: 3, successes: 0, disruptions: 0, cooldownUntil: 0 };
+    hostPolicies.set(host, policy);
+  }
+  return policy;
+}
+
+function noteHostDisruption(host) {
+  if (!host) return;
+  const p = getHostPolicy(host);
+  p.disruptions++;
+  p.successes = 0;
+  p.limit = Math.max(1, p.limit - 1);
+  p.cooldownUntil = Date.now() + Math.min(20_000, 3000 * p.disruptions);
+}
+
+function noteHostSuccess(host) {
+  if (!host) return;
+  const p = getHostPolicy(host);
+  p.successes++;
+  p.disruptions = Math.max(0, p.disruptions - 1);
+  if (p.successes >= 2 && p.limit < 4) {
+    p.limit++;
+    p.successes = 0;
+  }
+}
+
+function reconnectDelayMs(attempt) {
+  const base = [1200, 2500, 5000, 8000, 12_000, 15_000, 20_000, 25_000][Math.min(attempt, 7)] ?? 25_000;
+  return Math.round(base * (0.8 + Math.random() * 0.4));
+}
+
+function describeBrowserError(code) {
+  switch (code) {
+    case 'USER_CANCELED': return '浏览器已取消下载';
+    case 'FILE_NO_SPACE': return '磁盘空间不足，无法继续保存';
+    case 'FILE_ACCESS_DENIED': return '无权限写入下载目录';
+    case 'SERVER_UNAUTHORIZED':
+    case 'SERVER_FORBIDDEN': return '服务器拒绝访问（请检查登录或链接是否过期）';
+    case 'SERVER_CERT_PROBLEM': return '服务器 HTTPS 证书异常';
+    case 'FILE_VIRUS_INFECTED':
+    case 'FILE_BLOCKED': return '下载文件被浏览器安全策略拦截';
+    default: return '浏览器下载中断';
+  }
+}
 
 export async function companion(connection, route, body) {
   if (!connection?.token) throw new Error('请先连接本机服务');
@@ -79,24 +157,31 @@ async function startBrowser(job, output, connection) {
 async function startNative(job, connection) {
   job.files = [{id:await startBrowser(job, {}, connection)}];
   job.batch = null;
+  delete job.browserRange;
   delete job.unreachableSince;
+  delete job.reconnectAt;
+  job.reconnecting = false;
   job.percent = null;
   job.note = '';
   job.speed = job.bytes = job.totalBytes = 0;
   job.sampledAt = job.sampledBytes = 0;
+  job.lastProgressAt = Date.now();
+  job.lastProgressBytes = 0;
   job.state = 'downloading';
 }
 
-async function startJob(job, connection) {
+async function startJob(job, connection, hostActiveCount = 1) {
   const nativeHls = browserHls(job.stream, job.settings);
   const startHls = () => {
     job.browserHls = true;
+    delete job.browserRange;
     job.state = 'processing';
     job.note = '正在下载 HLS 分片';
     prepareHls(job, refresh);
   };
   if (nativeHls && !connection?.token) return startHls();
   delete job.browserHls;
+  delete job.browserRange;
   job.processed = usesCompanion(job.stream, job.settings, Boolean(connection?.token));
   if (!job.processed) {
     if (job.settings.accelerate && connection?.token) {
@@ -108,6 +193,13 @@ async function startJob(job, connection) {
         job.state = 'processing';
         return;
       }
+    }
+    if (job.settings.accelerate && !connection?.token && canSaveRange && isDirectRangeKind(job.stream.kind)) {
+      job.browserRange = true;
+      job.state = 'processing';
+      job.note = '正在检测多连接分段支持…';
+      prepareRange(job, refresh, { hostActiveCount });
+      return;
     }
     return startNative(job, connection);
   }
@@ -123,6 +215,41 @@ async function startJob(job, connection) {
   if (!batch) return startHls();
   job.batch = batch.id;
   job.state = 'processing';
+}
+
+async function transferRange(job, connection) {
+  const transfer = prepareRange(job, refresh);
+  if (transfer.fallbackNative) {
+    finishRange(job);
+    delete job.browserRange;
+    await startNative(job, connection);
+    return;
+  }
+  if (transfer.error) {
+    await releaseRange(job);
+    delete job.browserRange;
+    // If browser Range hit a non-auth transient snag before saving, gracefully fall back to auto-resuming native download.
+    if (!transfer.error.permanent || ![401, 403, 451].includes(transfer.error.status)) {
+      await startNative(job, connection);
+      return;
+    }
+    throw transfer.error;
+  }
+  job.percent = transfer.percent;
+  job.bytes = transfer.bytes;
+  job.totalBytes = transfer.totalBytes;
+  job.speed = transfer.speed;
+  job.note = transfer.note || '浏览器多连接加速中';
+  if (!transfer.url) return;
+  job.rangeUrl = transfer.url;
+  job.files = [{id:await startBrowser(job, transfer)}];
+  job.state = 'downloading';
+  job.percent = null;
+  job.speed = 0;
+  job.note = '正在保存到浏览器下载目录';
+  job.lastProgressAt = Date.now();
+  job.lastProgressBytes = 0;
+  finishRange(job);
 }
 
 async function transferHls(job) {
@@ -175,6 +302,7 @@ async function transfer(job, connection, jobs) {
 
 function release(job, connection) {
   if (job.browserHls) return releaseHls(job);
+  if (job.browserRange) return releaseRange(job);
   if (job.batch) void companion(connection, `/api/batch/${job.batch}/files/0`, {}).catch(() => {});
 }
 
@@ -183,17 +311,85 @@ async function browserProgress(job, connection) {
   job.files.forEach((record, index) => {
     if (files[index]?.filename) record.name = files[index].filename.split(/[\\/]/).at(-1);
   });
-  const interrupted = files.find(file => file?.state === 'interrupted');
-  job.canResume = files.some(file => file?.canResume);
-  if ((files.some(file => !file) || interrupted) && !files.some(file => file?.state === 'in_progress')) {
-    job.state = 'failed';
-    job.note = interrupted?.error === 'USER_CANCELED' ? '浏览器已取消下载' : '浏览器下载中断';
-    if (job.browserHls && !job.canResume) await releaseHls(job);
-    return;
-  }
   const total = files.reduce((sum, file) => sum + Math.max(0, file?.totalBytes || 0), 0);
   const received = files.reduce((sum, file) => sum + (file?.bytesReceived || 0), 0);
   const now = Date.now();
+  const host = hostKeyOf(job.stream?.url);
+  job.bytes = received;
+  job.totalBytes = total;
+  job.percent = total > 0 ? Math.min(100, Math.floor(received / total * 100)) : null;
+
+  // Reset retry counters once real forward byte progress resumes cleanly.
+  if (received > (job.lastProgressBytes || 0)) {
+    if (received - (job.lastAutoResumeBytes || 0) >= PROGRESS_RESET_BYTES) {
+      job.autoRetries = 0;
+      job.stallRecoveries = 0;
+    }
+    job.lastProgressBytes = received;
+    job.lastProgressAt = now;
+  }
+
+  const interrupted = files.find(file => file?.state === 'interrupted');
+  job.canResume = files.some(file => file?.canResume);
+  if ((files.some(file => !file) || interrupted) && !files.some(file => file?.state === 'in_progress')) {
+    const errCode = interrupted?.error || '';
+    const isPermanent = PERMANENT_BROWSER_ERRORS.has(errCode) || files.some(file => !file);
+    // Automatic exponential-backoff resume when Chrome reports a recoverable network/server interruption.
+    if (!isPermanent && job.canResume && (job.autoRetries || 0) < MAX_AUTO_RESUME_RETRIES) {
+      if (!job.reconnectAt) {
+        const attempt = job.autoRetries || 0;
+        const delayMs = reconnectDelayMs(attempt);
+        job.autoRetries = attempt + 1;
+        job.lastAutoResumeBytes = received;
+        job.reconnectAt = now + delayMs;
+        job.reconnecting = true;
+        job.speed = 0;
+        noteHostDisruption(host);
+      }
+      if (now >= job.reconnectAt && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        delete job.reconnectAt;
+        job.reconnecting = false;
+        job.lastProgressAt = now;
+        job.note = `正在自动重连续传（第 ${job.autoRetries}/${MAX_AUTO_RESUME_RETRIES} 次）…`;
+        try {
+          await resumeFiles(job);
+          job.state = 'downloading';
+          return;
+        } catch {
+          // Will be retried or finalized on next tick if resume threw.
+        }
+      } else {
+        const waitSec = Math.max(1, Math.ceil(((job.reconnectAt || now) - now) / 1000));
+        job.state = 'downloading';
+        job.note = (typeof navigator !== 'undefined' && navigator.onLine === false)
+          ? '网络已断开，恢复联网后将自动续传…'
+          : `网络波动，约 ${waitSec} 秒后自动重连续传（第 ${job.autoRetries}/${MAX_AUTO_RESUME_RETRIES} 次）`;
+        return;
+      }
+    }
+    // If browser dropped a partial file at 0% on a transient network glitch, auto-restart cleanly up to 2 times.
+    if (!isPermanent && !job.canResume && !job.browserHls && !job.browserRange && !job.batch &&
+        (job.autoRestarts || 0) < MAX_AUTO_FRESH_RESTARTS) {
+      job.autoRestarts = (job.autoRestarts || 0) + 1;
+      noteHostDisruption(host);
+      job.files = [];
+      job.reconnecting = false;
+      delete job.reconnectAt;
+      job.state = 'queued';
+      job.note = `连接异常，已自动重新排队（第 ${job.autoRestarts}/${MAX_AUTO_FRESH_RESTARTS} 次）`;
+      return;
+    }
+    job.state = 'failed';
+    job.reconnecting = false;
+    delete job.reconnectAt;
+    job.note = describeBrowserError(errCode) + (job.autoRetries ? `（已自动重连 ${job.autoRetries} 次）` : '');
+    if (job.browserHls && !job.canResume) await releaseHls(job);
+    if (job.browserRange && !job.canResume) await releaseRange(job);
+    return;
+  }
+
+  job.reconnecting = false;
+  delete job.reconnectAt;
   const elapsed = now - (job.sampledAt || now);
   if (!job.sampledAt || elapsed >= 750) {
     const speed = elapsed > 0 && !job.batch ? Math.max(0, (received - (job.sampledBytes || 0)) * 1000 / elapsed) : 0;
@@ -201,17 +397,37 @@ async function browserProgress(job, connection) {
     job.sampledAt = now;
     job.sampledBytes = received;
   }
-  job.bytes = received;
-  job.totalBytes = total;
-  job.percent = total > 0 ? Math.min(100, Math.floor(received / total * 100)) : null;
-  job.note = job.batch ? '正在保存到浏览器下载目录' : '';
+
+  // Active stall detection: refresh half-open 0 B/s browser sockets via pause -> resume when resumable.
+  const isPaused = files.some(file => file?.paused);
+  if (!isPaused && !job.batch && !job.browserHls && !job.browserRange && job.canResume &&
+      files.every(file => file?.state === 'in_progress') &&
+      job.lastProgressAt && now - job.lastProgressAt >= STALL_IDLE_MS &&
+      (job.stallRecoveries || 0) < MAX_STALL_RECOVERIES) {
+    job.stallRecoveries = (job.stallRecoveries || 0) + 1;
+    job.lastProgressAt = now;
+    job.note = `链路停滞，正在自动刷新连接续传（第 ${job.stallRecoveries}/${MAX_STALL_RECOVERIES} 次）…`;
+    noteHostDisruption(host);
+    try {
+      for (const file of job.files.filter(Boolean)) {
+        await browserApi.downloads.pause(file.id).catch(() => {});
+      }
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await resumeFiles(job);
+    } catch {}
+    job.state = 'downloading';
+    return;
+  }
+
+  job.note = job.batch || job.browserRange ? '正在保存到浏览器下载目录' : '';
   if (files.every(file => file?.state === 'complete')) {
     job.state = 'done';
     job.percent = 100;
     job.note = '';
+    noteHostSuccess(host);
     await release(job, connection);
   } else {
-    job.state = files.some(file => file?.paused) ? 'paused' : 'downloading';
+    job.state = isPaused ? 'paused' : 'downloading';
   }
 }
 
@@ -225,12 +441,17 @@ function refresh() {
 }
 
 function updateProcessingTimer(jobs, delay) {
-  if (!jobs.some(job => job.state === 'processing')) {
+  const needsTick = jobs.some(job =>
+    job.state === 'processing' ||
+    job.state === 'downloading' ||
+    job.reconnecting ||
+    (job.state === 'queued' && jobs.some(other => ['starting', 'processing', 'downloading'].includes(other.state))),
+  );
+  if (!needsTick) {
     clearTimeout(processingTimer);
     processingTimer = undefined;
   } else if (processingTimer === undefined) {
-    // The alarm recovers persisted jobs if the worker is stopped. While active,
-    // Poll only while a companion task still needs to hand a file to the browser.
+    // Poll actively while processing, reconnecting, or monitoring active browser downloads for stalls.
     processingTimer = setTimeout(() => {
       processingTimer = undefined;
       void refresh();
@@ -246,6 +467,7 @@ async function tick(state) {
     try {
       if (job.state === 'processing') {
         if (job.browserHls) await transferHls(job);
+        else if (job.browserRange) await transferRange(job, connection);
         else await transfer(job, connection, jobs);
       }
       if (['downloading', 'paused'].includes(job.state)) await browserProgress(job, connection);
@@ -253,6 +475,11 @@ async function tick(state) {
       job.note = error.message;
       if (job.browserHls) {
         await releaseHls(job);
+        job.state = 'failed';
+        return;
+      }
+      if (job.browserRange) {
+        await releaseRange(job);
         job.state = 'failed';
         return;
       }
@@ -280,11 +507,33 @@ async function tick(state) {
   }));
   // Persist the current state before assigning more browser downloads.
   if (JSON.stringify(jobs) !== before) await persist(jobs);
-  const inFlight = jobs.filter(job => ['starting', 'processing', 'downloading', 'paused'].includes(job.state)).length;
-  let available = Math.max(0, settings.concurrency - inFlight);
+  const activeJobs = jobs.filter(job => ['starting', 'processing', 'downloading', 'paused'].includes(job.state));
+  const activeByHost = new Map();
+  for (const j of activeJobs) {
+    const h = hostKeyOf(j.stream?.url);
+    if (h) activeByHost.set(h, (activeByHost.get(h) || 0) + 1);
+  }
+  let available = Math.max(0, settings.concurrency - activeJobs.length);
   const queued = jobs.filter(job => job.state === 'queued').reverse();
+  const now = Date.now();
   while (available > 0 && queued.length) {
-    const starting = queued.splice(0, available);
+    // Dynamic per-host link distribution: avoid flooding a single CDN host while keeping other hosts running.
+    const starting = [];
+    for (let i = 0; i < queued.length && starting.length < available; ) {
+      const candidate = queued[i];
+      const host = hostKeyOf(candidate.stream?.url);
+      const policy = getHostPolicy(host);
+      const currentOnHost = activeByHost.get(host) || 0;
+      const hostCap = Math.min(settings.concurrency, policy.limit);
+      if (host && (currentOnHost >= hostCap || (policy.cooldownUntil > now && currentOnHost >= 1))) {
+        i++;
+        continue;
+      }
+      queued.splice(i, 1);
+      starting.push(candidate);
+      if (host) activeByHost.set(host, currentOnHost + 1);
+    }
+    if (!starting.length) break;
     for (const job of starting) {
       job.state = 'starting';
       if (!job.batch && !job.resumePending) job.attemptId = crypto.randomUUID();
@@ -295,11 +544,15 @@ async function tick(state) {
         if (job.resumePending) {
           await resumeFiles(job);
           job.resumePending = false;
+          job.reconnecting = false;
+          delete job.reconnectAt;
+          job.lastProgressAt = Date.now();
           job.state = 'downloading';
         } else if (job.batch) {
           job.state = 'processing';
         } else {
-          await startJob(job, connection);
+          const host = hostKeyOf(job.stream?.url);
+          await startJob(job, connection, activeByHost.get(host) || 1);
         }
         return 1;
       } catch (error) {
@@ -311,7 +564,9 @@ async function tick(state) {
     available -= started.reduce((total, count) => total + count, 0);
     await persist(jobs);
   }
-  updateProcessingTimer(jobs, processingDelay);
+  const hasReconnecting = jobs.some(job => job.reconnecting);
+  const hasOnlyDownloading = !jobs.some(job => job.state === 'processing') && !hasReconnecting;
+  updateProcessingTimer(jobs, hasReconnecting ? 1000 : hasOnlyDownloading ? 2500 : processingDelay);
   if (jobs.some(job => activeStates.includes(job.state))) {
     if (!await browserApi.alarms.get(alarm)) await browserApi.alarms.create(alarm, {periodInMinutes:0.5});
   } else {
@@ -337,10 +592,11 @@ async function mutate({action, id, streams, settings}, state, remote) {
     }
     return jobs;
   }
-  if (action === 'clear') {
+    if (action === 'clear') {
     for (let index = jobs.length - 1; index >= 0; index--) {
       if (!activeStates.includes(jobs[index].state)) {
         if (jobs[index].browserHls) await releaseHls(jobs[index]);
+        if (jobs[index].browserRange) await releaseRange(jobs[index]);
         jobs.splice(index, 1);
       }
     }
@@ -362,6 +618,7 @@ async function mutate({action, id, streams, settings}, state, remote) {
     if (completed.length > 60) {
       const removed = completed.slice(60);
       await Promise.all(removed.filter(job => job.browserHls && job.hlsUrl).map(releaseHls));
+      await Promise.all(removed.filter(job => job.browserRange && job.rangeUrl).map(releaseRange));
       jobs.splice(0, jobs.length, ...jobs.filter(job => !removed.includes(job)));
     }
     await persist(jobs);
@@ -372,6 +629,8 @@ async function mutate({action, id, streams, settings}, state, remote) {
     if (job.batch) await companion(connection, '/api/cancel', {id:job.batch}).catch(() => {});
     await release(job, connection);
     job.state = 'cancelled';
+    job.reconnecting = false;
+    delete job.reconnectAt;
     job.note = '';
     await persist(jobs);
   }
@@ -388,20 +647,28 @@ async function mutate({action, id, streams, settings}, state, remote) {
       }
       Object.assign(job, {batch:null, files:[], bytes:0, totalBytes:0, speed:0, sampledAt:0, sampledBytes:0});
     }
-    Object.assign(job, {state:'queued', percent:null, note:'', canResume:false, expired:false, resumePending:false});
+    Object.assign(job, {
+      state:'queued', percent:null, note:'', canResume:false, expired:false, resumePending:false,
+      autoRetries:0, autoRestarts:0, stallRecoveries:0, reconnecting:false, reconnectAt:undefined,
+    });
     await persist(jobs);
   }
   if (job && ['pause', 'resume'].includes(action)) {
     if (action === 'resume' && job.state === 'failed') {
-      Object.assign(job, {state:'queued', resumePending:true});
+      Object.assign(job, {state:'queued', resumePending:true, autoRetries:0, stallRecoveries:0, reconnecting:false, reconnectAt:undefined});
     } else if (action === 'resume') {
       await resumeFiles(job);
+      job.reconnecting = false;
+      delete job.reconnectAt;
+      job.lastProgressAt = Date.now();
       job.state = 'downloading';
     } else {
       await Promise.all(job.files.filter(Boolean).map(async file => {
         const [current] = await browserApi.downloads.search({id:file.id});
         if (current?.state === 'in_progress' && !current.paused) await browserApi.downloads.pause(file.id);
       }));
+      job.reconnecting = false;
+      delete job.reconnectAt;
       job.state = 'paused';
     }
     await persist(jobs);
@@ -430,6 +697,9 @@ export function registerDownloads() {
   browserApi.downloads.onChanged.addListener(event => {
     if (event.state || event.paused || event.error) void refresh();
   });
+  if (typeof globalThis.addEventListener === 'function') {
+    globalThis.addEventListener('online', () => void refresh());
+  }
   browserApi.runtime.onMessage.addListener((message, sender, reply) => {
     if (message?.scope !== 'media-downloads' || sender.id !== browserApi.runtime.id || sender.tab && !sender.url?.startsWith(browserApi.runtime.getURL(''))) return;
     const handle = async () => {

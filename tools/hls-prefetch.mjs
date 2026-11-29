@@ -10,8 +10,8 @@ import { createRequestContext } from './request-context.mjs';
 import { assertValidSegment, inspectEncryptedHlsSegment, inspectMediaFile, normalizeStagedSegment } from './media-inspector.mjs';
 import { negotiateQuality } from './quality-negotiator.mjs';
 import {
-  checkHostBackoff, isTransientNetworkError, paceBandwidth,
-  recordHostFailure, recordHostSuccess, recordHostThrottle, recommendedConcurrencyForHost,
+  checkHostBackoff, computeBackoffMs, computeSlowTailDeadlineMs, isTransientNetworkError, paceBandwidth,
+  recordHostEvent, recordHostFailure, recordHostSuccess, recordHostThrottle, recommendedConcurrencyForHost,
 } from './rate-controller.mjs';
 
 const segmentWorkers = 8;
@@ -338,11 +338,14 @@ async function checkStagingSpace(directory, rendition, playlist) {
   }
 }
 
-async function downloadSegment(url, destination, ctx, signal, onBytes, slice, restrictedOrigin, phase = 'segment', attempts = 3) {
+async function downloadSegment(url, destination, ctx, signal, onBytes, slice, restrictedOrigin, phase = 'segment', attempts = 7) {
   let offset = 0;
   let resume;
+  let totalReconnects = 0;
+  let throttleWaits = 0;
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
+    const beforeOffset = offset;
     const controller = new AbortController();
     const requestSignal = AbortSignal.any([signal, controller.signal]);
     const abortStalled = () => controller.abort(new Error('HLS segment stopped responding'));
@@ -407,8 +410,27 @@ async function downloadSegment(url, destination, ctx, signal, onBytes, slice, re
       return;
     } catch (error) {
       signal.throwIfAborted();
+      // Auto-pace brief 429 throttles on individual segments instead of failing the entire video.
+      const shortThrottle = error?.code === 'RATE_LIMITED' && Number(error?.detail?.retryAfterSec) > 0 &&
+        Number(error?.detail?.retryAfterSec) <= 8 && throttleWaits < 2;
+      if (shortThrottle) {
+        throttleWaits++;
+        recordHostEvent(url.host, 'reconnect');
+        await sleep(Number(error.detail.retryAfterSec) * 1000 + 150, undefined, { signal });
+        attempt = Math.max(-1, attempt - 1);
+        continue;
+      }
+      // Reset no-progress retry budget when partial Range resume advanced bytes, up to a hard cap.
+      if (offset > beforeOffset && totalReconnects < 16) {
+        attempt = 0;
+      }
+      totalReconnects++;
+      // Persistent 0-byte HTTP status errors (e.g. hard 503/404) cap at 3 attempts so durable checkpoints
+      // report HLS_TRANSFER_INTERRUPTED promptly; socket/TCP/body drops get full resilience up to `attempts`.
+      const effectiveLimit = Number.isInteger(error.status) && offset === 0 ? Math.min(attempts, 3) : attempts;
       // A temporarily missing segment can recover without restarting the whole playlist.
-      if (!(error.retryable || error.status === 404) || attempt + 1 >= attempts) throw error;
+      if (!(error.retryable || error.status === 404) || attempt + 1 >= effectiveLimit) throw error;
+      recordHostEvent(url.host, 'reconnect');
       if (error.restart || !resume || offset >= resume.size) {
         resume = undefined;
         offset = 0;
@@ -419,7 +441,7 @@ async function downloadSegment(url, destination, ctx, signal, onBytes, slice, re
       await reader?.cancel().catch(() => {});
       await output?.close();
     }
-    await sleep(150 * (attempt + 1), undefined, { signal });
+    await sleep(computeBackoffMs(attempt, { baseMs: 180, maxMs: 6000 }), undefined, { signal });
   }
 }
 
@@ -600,7 +622,8 @@ export async function prefetchHls(source, cookies, staging, signal, onProgress, 
     const representations = new Map();
     let backupTimer;
     let backupDue;
-    let backupInFlight = false;
+    let backupsInFlight = 0;
+    const maxConcurrentBackups = workers >= 4 ? 2 : 1;
     let nextBackupCheck = 0;
     let lastQueuedBackup = -Infinity;
     let lastCheckpointWrite = 0;
@@ -630,14 +653,15 @@ export async function prefetchHls(source, cookies, staging, signal, onProgress, 
     }
 
     function scheduleBackup(checkNow = false) {
-      if (transferSignal.aborted || backupInFlight || !active.size) return;
+      if (transferSignal.aborted || backupsInFlight >= maxConcurrentBackups || !active.size) return;
       const atTail = next === taggedSegments.length && active.size < workers;
       const hasBacklog = next < taggedSegments.length && active.size === workers && workers >= 4;
       if (!atTail && !hasBacklog) return;
       const candidates = [...active].filter(segment => !segment.backup);
       if (!candidates.length) return;
       const now = performance.now();
-      const delay = atTail ? tailDelayMs : queuedBackupDelayMs;
+      const dynamicTailMs = Math.min(tailDelayMs, computeSlowTailDeadlineMs(selected.url.host, 1800, tailDelayMs));
+      const delay = atTail ? dynamicTailMs : queuedBackupDelayMs;
       const last = atTail && active.size === 1;
       if (last) candidates[0].tailSince ??= candidates[0].lastProgress;
       const earliest = Math.min(...candidates.map(segment => atTail
@@ -655,7 +679,7 @@ export async function prefetchHls(source, cookies, staging, signal, onProgress, 
         return;
       }
       const bestRate = hasBacklog ? Math.max(0, ...candidates.map(segment =>
-        now - segment.startedAt >= tailDelayMs ? segment.bytes / (now - segment.startedAt) : 0)) : 0;
+        now - segment.startedAt >= dynamicTailMs ? segment.bytes / (now - segment.startedAt) : 0)) : 0;
       let candidate;
       let worst = 0;
       for (const segment of candidates) {
@@ -674,13 +698,14 @@ export async function prefetchHls(source, cookies, staging, signal, onProgress, 
         return;
       }
       if (!atTail) lastQueuedBackup = now;
-      backupInFlight = true;
+      backupsInFlight++;
+      recordHostEvent(selected.url.host, 'hedge');
       candidate.backup = downloadSegment(candidate.url, candidate.destination + '.backup', ctx,
-        candidate.backupSignal, candidate.report, candidate.range, restrictedOrigin, candidate.hlsPhase, 1).then(() => {
+        candidate.backupSignal, candidate.report, candidate.range, restrictedOrigin, candidate.hlsPhase, 2).then(() => {
         candidate.primary.abort();
         return true;
       }, () => false).finally(() => {
-        backupInFlight = false;
+        backupsInFlight = Math.max(0, backupsInFlight - 1);
         scheduleBackup();
       });
     }

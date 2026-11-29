@@ -3,13 +3,38 @@ import { httpUrl, parseManifest, readManifest, selectRendition } from './hls.mjs
 
 export const canSaveHls = Boolean(isFirefox || browserApi?.offscreen?.createDocument && browserApi.runtime.getContexts);
 const transientStatuses = new Set([408, 429, 500, 502, 503, 504]);
-const segmentIdleMs = 8000;
+const segmentIdleMs = 9000;
+const maxSegmentNoProgressRetries = 7;
+const maxSegmentTotalReconnects = 16;
 const pending = new Map();
 let creatingDocument;
 
-export async function hlsStorage() {
+function jitterBackoffMs(attempt, baseMs = 200, maxMs = 6000) {
+  const exp = Math.min(maxMs, baseMs * (2 ** Math.min(attempt, 6)));
+  return Math.max(80, Math.round(exp * (0.5 + Math.random() * 0.5)));
+}
+
+function parseRetryAfterMs(headerVal, fallbackMs = 3000) {
+  if (!headerVal) return fallbackMs;
+  const raw = String(headerVal).trim();
+  if (/^\d+$/.test(raw)) return Math.min(15_000, Math.max(500, Number.parseInt(raw, 10) * 1000));
+  const ts = Date.parse(raw);
+  if (Number.isFinite(ts)) return Math.min(15_000, Math.max(500, ts - Date.now()));
+  return fallbackMs;
+}
+
+async function waitWhileOffline(signal) {
+  if (typeof navigator === 'undefined' || navigator.onLine !== false) return;
+  const deadline = Date.now() + 20_000;
+  while (navigator.onLine === false && Date.now() < deadline) {
+    signal.throwIfAborted();
+    await new Promise(resolve => setTimeout(resolve, 400));
+  }
+}
+
+export async function hlsStorage(dirName = 'hls-downloads') {
   const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle('hls-downloads', {create:true});
+  return root.getDirectoryHandle(dirName, {create:true});
 }
 
 async function readPart(directory, name) {
@@ -62,17 +87,21 @@ async function response(url, origin, signal, headers) {
   await reply.body?.cancel();
   const error = new Error('媒体服务器返回错误');
   error.status = reply.status;
+  error.retryAfter = reply.headers.get('retry-after');
   error.permanent = !transientStatuses.has(reply.status);
   throw error;
 }
 
-async function segmentBlob(segment, origin, signal, onBytes, validateRange) {
+async function segmentBlob(segment, origin, signal, onBytes, validateRange, maxRetries = maxSegmentNoProgressRetries) {
+  const slice = segment.range;
   let maximum = 0;
   let received = 0;
   let parts = [];
   let resume;
-  const slice = segment.range;
+  let totalReconnects = 0;
   for (let attempt = 0; ; attempt++) {
+    await waitWhileOffline(signal);
+    const beforeReceived = received;
     const request = new AbortController();
     const requestSignal = AbortSignal.any([signal, request.signal]);
     let timer;
@@ -150,17 +179,25 @@ async function segmentBlob(segment, origin, signal, onBytes, validateRange) {
       return blob;
     } catch (error) {
       signal.throwIfAborted();
-      if (attempt === 2 || error.permanent && !(resume && error.status === 416)) throw error;
+      if (received > beforeReceived && totalReconnects < maxSegmentTotalReconnects) {
+        attempt = 0;
+      }
+      totalReconnects++;
+      if (attempt >= maxRetries || error.permanent && !(resume && error.status === 416)) throw error;
       if (error.status === 416 || resume && received >= resume.size) {
         parts = [];
         received = 0;
         resume = undefined;
       }
+      const waitMs = error.status === 429
+        ? parseRetryAfterMs(error.retryAfter, 3000)
+        : jitterBackoffMs(attempt, 200, 6000);
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+      continue;
     } finally {
       clearTimeout(timer);
       request.abort();
     }
-    await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
   }
 }
 
@@ -231,22 +268,31 @@ async function assemble(job, controller, update) {
   return {extension:fragmented ? 'mp4' : 'ts', segmentCount:segments.length};
 }
 
-export async function hlsFileUrl(action, key, url, extension, segmentCount) {
+export async function storageBlobUrl(action, key, url, extension, segmentCount, {
+  storageDir = 'hls-downloads',
+  partPrefix = 'segment-',
+  mimeType,
+} = {}) {
   if (action === 'revoke') return URL.revokeObjectURL(url);
-  const root = await hlsStorage();
+  const root = await hlsStorage(storageDir);
   const directory = await root.getDirectoryHandle('parts-' + key);
   const files = [];
   for (let index = 0; index < segmentCount; index++) {
-    const file = await readPart(directory, partName(index));
-    if (!file?.size) throw new Error('HLS 分片不完整');
+    const file = await readPart(directory, partPrefix + String(index).padStart(8, '0'));
+    if (!file?.size) throw new Error('分片文件不完整');
     files.push(file);
   }
-  if (!files.length) throw new Error('HLS 分片不完整');
-  return URL.createObjectURL(new Blob(files, {type:extension === 'mp4' ? 'video/mp4' : 'video/mp2t'}));
+  if (!files.length) throw new Error('分片文件不完整');
+  const type = mimeType || (extension === 'mp4' ? 'video/mp4' : extension === 'ts' ? 'video/mp2t' : 'application/octet-stream');
+  return URL.createObjectURL(new Blob(files, {type}));
 }
 
-async function fileUrl(action, key, url, extension, segmentCount) {
-  if (isFirefox) return hlsFileUrl(action, key, url, extension, segmentCount);
+export async function hlsFileUrl(action, key, url, extension, segmentCount) {
+  return storageBlobUrl(action, key, url, extension, segmentCount, {storageDir:'hls-downloads', partPrefix:'segment-'});
+}
+
+export async function storageFileUrl(action, key, url, extension, segmentCount, options = {}) {
+  if (isFirefox) return storageBlobUrl(action, key, url, extension, segmentCount, options);
   const documentUrl = browserApi.runtime.getURL('hls-file.html');
   if (action === 'create') {
     creatingDocument ??= (async () => {
@@ -257,9 +303,18 @@ async function fileUrl(action, key, url, extension, segmentCount) {
     })().finally(() => { creatingDocument = undefined; });
     await creatingDocument;
   }
-  const result = await browserApi.runtime.sendMessage({scope:'hls-file-url',action,key,url,extension,segmentCount});
+  const result = await browserApi.runtime.sendMessage({
+    scope:'hls-file-url', action, key, url, extension, segmentCount,
+    storageDir: options.storageDir || 'hls-downloads',
+    partPrefix: options.partPrefix || 'segment-',
+    ...(options.mimeType && {mimeType: options.mimeType}),
+  });
   if (result?.error) throw new Error(result.error);
   return result?.url;
+}
+
+async function fileUrl(action, key, url, extension, segmentCount) {
+  return storageFileUrl(action, key, url, extension, segmentCount, {storageDir:'hls-downloads', partPrefix:'segment-'});
 }
 
 export function prepareHls(job, refresh) {

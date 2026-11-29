@@ -31,6 +31,13 @@ export function isTransientNetworkError(error) {
   return false;
 }
 
+export function computeBackoffMs(attempt, { baseMs = 250, maxMs = 10_000 } = {}) {
+  const step = Math.max(0, Number(attempt) || 0);
+  const exp = Math.min(maxMs, baseMs * (2 ** Math.min(step, 8)));
+  // Full decorrelated jitter [50%..100%] prevents thundering-herd reconnect storms on CDNs.
+  return Math.max(50, Math.round(exp * (0.5 + Math.random() * 0.5)));
+}
+
 function getHostState(host, initialCwnd = 8) {
   let state = hostStates.get(host);
   if (!state) {
@@ -46,8 +53,12 @@ function getHostState(host, initialCwnd = 8) {
       failures: 0,
       consecutiveFailures: 0,
       throttles: 0,
+      reconnects: 0,
+      hedges: 0,
+      splits: 0,
       retryUntil: 0,
       avgLatencyMs: 0,
+      avgThroughputBps: 0,
       totalBytes: 0,
       lastUpdatedAt: Date.now(),
     };
@@ -81,7 +92,7 @@ export function checkHostBackoff(host) {
   return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
 }
 
-export function recordHostSuccess(host, { latencyMs = 0, bytes = 0 } = {}) {
+export function recordHostSuccess(host, { latencyMs = 0, bytes = 0, durationMs = 0 } = {}) {
   const state = getHostState(host);
   state.successes++;
   state.consecutiveFailures = 0;
@@ -89,10 +100,24 @@ export function recordHostSuccess(host, { latencyMs = 0, bytes = 0 } = {}) {
   if (latencyMs > 0) {
     state.avgLatencyMs = state.avgLatencyMs ? Math.round(state.avgLatencyMs * 0.8 + latencyMs * 0.2) : Math.round(latencyMs);
   }
+  if (bytes > 0 && durationMs > 0) {
+    const bps = (bytes * 1000) / durationMs;
+    state.avgThroughputBps = state.avgThroughputBps
+      ? Math.round(state.avgThroughputBps * 0.75 + bps * 0.25)
+      : Math.round(bps);
+  }
   // AIMD additive increase: smooth growth up to maxCwnd when latency stays healthy.
   if (latencyMs < 4000 && state.cwnd < state.maxCwnd) {
-    state.cwnd = Math.min(state.maxCwnd, state.cwnd + 0.25);
+    state.cwnd = Math.min(state.maxCwnd, state.cwnd + 0.35);
   }
+  state.lastUpdatedAt = Date.now();
+}
+
+export function recordHostEvent(host, kind) {
+  const state = getHostState(host);
+  if (kind === 'reconnect') state.reconnects++;
+  else if (kind === 'hedge') state.hedges++;
+  else if (kind === 'split') state.splits++;
   state.lastUpdatedAt = Date.now();
 }
 
@@ -164,7 +189,11 @@ export function getRateTelemetry() {
       successes: s.successes,
       failures: s.failures,
       throttles: s.throttles,
+      reconnects: s.reconnects,
+      hedges: s.hedges,
+      splits: s.splits,
       avgLatencyMs: s.avgLatencyMs,
+      avgThroughputBps: s.avgThroughputBps,
       totalBytes: s.totalBytes,
       backoffSec: Math.max(0, Math.ceil((s.retryUntil - Date.now()) / 1000)),
     })),

@@ -28,7 +28,7 @@ const optionSets = {
   audioFormat:['音频格式', [['m4a','M4A'], ['mp3','MP3']]],
   subtitles:['源文件内嵌字幕', [['false','不保留'], ['true','有则保留']]],
   concurrency:['同时下载 · 1–{0}'],
-  accelerate:['原画直链加速', [['true','自动 · 需本机服务'], ['false','浏览器直接下载']]],
+  accelerate:['原画直链加速', [['true','自动 · 浏览器/本机多连接加速'], ['false','浏览器单连接直接下载']]],
   connections:['单任务连接数', [['4','4 · 稳定'], ['8','8 · 默认'], ['12','12 · 高速']]],
   fastStart:['MP4 / M4A 文件优化', [['true','支持边下边播'], ['false','优先完成保存']]],
   naming:['默认文件名', [['title','视频标题'], ['source','源文件名']]],
@@ -762,7 +762,12 @@ function renderJob(job) {
   const header = element('div', 'queue-top');
   const title = element('strong', 'media-title', job.title);
   title.title = job.title;
-  const badge = element('span', 'queue-status', t(statusNames[job.state]));
+  const badgeLabel = job.reconnecting
+    ? '自动重连中'
+    : (job.state === 'processing' && (job.browserRange || job.browserHls))
+      ? '多连接加速中'
+      : statusNames[job.state];
+  const badge = element('span', 'queue-status', t(badgeLabel));
   badge.dataset.state = job.state;
   header.append(title, badge);
   row.append(header);
@@ -831,7 +836,7 @@ function updateJobs(jobs) {
     lastJobs = snapshot;
   }
   clearTimeout(pollTimer);
-  if (panel === 'downloads' && jobs.some(job => job.state === 'downloading')) pollTimer = setTimeout(tick, 1100);
+  if (panel === 'downloads' && jobs.some(job => ['downloading', 'processing'].includes(job.state))) pollTimer = setTimeout(tick, 1000);
 }
 
 async function tick() {

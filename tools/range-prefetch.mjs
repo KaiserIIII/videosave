@@ -10,14 +10,26 @@ import { classify, isPlaylist } from '../extension/media.mjs';
 import { ApiError } from './media-source.mjs';
 import { createRequestContext } from './request-context.mjs';
 import { inspectMediaFile } from './media-inspector.mjs';
-import { paceBandwidth, recordHostFailure, recordHostSuccess } from './rate-controller.mjs';
+import {
+  checkHostBackoff, computeBackoffMs, paceBandwidth, parseRetryAfterSeconds,
+  recordHostEvent, recordHostFailure, recordHostSuccess, recordHostThrottle, recommendedConcurrencyForHost,
+} from './rate-controller.mjs';
 
 const MiB = 1024 * 1024;
 const minimumParallelSize = 8 * MiB;
 const maxConnections = 8;
+const minSplitRemaining = 1 * MiB;
+const splitTriggerMs = 1500;
+const slowSocketIdleMs = 12_000;
+const maxNoProgressRetries = 8;
+const maxTotalChunkReconnects = 24;
 const strongEtag = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
-const transientStatuses = new Set([408, 500, 502, 503, 504]);
+const transientStatuses = new Set([408, 429, 500, 502, 503, 504]);
 const redirects = new Set([301, 302, 303, 307, 308]);
+
+function hasEnvProxy() {
+  return Boolean(process.env.HTTP_PROXY || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.https_proxy);
+}
 
 function enforceExactResponse(response) {
   if (redirects.has(response.status)) {
@@ -30,24 +42,35 @@ function enforceExactResponse(response) {
   }
 }
 
-function requestFile(url, headers, signal) {
+function requestFile(url, headers, signal, { freshSocket = false } = {}) {
   const client = url.protocol === 'https:' ? https : http;
+  // Preserve Node's globalAgent (keep-alive + NODE_USE_ENV_PROXY/setGlobalProxyFromEnv);
+  // force a brand-new TCP connection on retries via Connection: close (and agent: false when direct).
+  const reqHeaders = freshSocket ? { ...headers, connection: 'close' } : headers;
+  const options = { headers: reqHeaders, signal, ...(freshSocket && !hasEnvProxy() ? { agent: false } : {}) };
   return new Promise((resolve, reject) => {
-    const request = client.get(url,{headers,signal},body => {
+    const request = client.get(url, options, body => {
       // A response can fail before the caller starts consuming the stream.
       body.on('error', () => {});
-      resolve({status:body.statusCode,headers:new Headers(body.headers),body});
+      resolve({ status: body.statusCode, headers: new Headers(body.headers), body });
     });
-    request.once('error',reject);
+    request.once('error', reject);
   });
 }
 
-function validRange(response, start, end, size, etag) {
+function validRange(response, start, end, size, validator) {
   const encoding = response.headers.get('content-encoding');
   const length = response.headers.get('content-length');
-  return response.status === 206 && response.body && (!encoding || encoding === 'identity') &&
-    response.headers.get('content-range') === `bytes ${start}-${end}/${size}` &&
-    response.headers.get('etag') === etag && (length === null || length === String(end - start + 1));
+  if (response.status !== 206 || !response.body || (encoding && encoding !== 'identity')) return false;
+  if (response.headers.get('content-range') !== `bytes ${start}-${end}/${size}`) return false;
+  if (length !== null && length !== String(end - start + 1)) return false;
+  if (validator?.etag) {
+    if (response.headers.get('etag') !== validator.etag) return false;
+  } else if (validator?.lastModified) {
+    const lm = response.headers.get('last-modified');
+    if (lm && lm !== validator.lastModified) return false;
+  }
+  return true;
 }
 
 async function rangeSliceSha256(filePath, offset, length) {
@@ -163,12 +186,23 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
       return null;
     }
     const size = Number(/^bytes 0-0\/(\d+)$/.exec(response.headers.get('content-range'))?.[1]);
-    const etag = response.headers.get('etag');
+    const rawEtag = response.headers.get('etag');
+    const lastModified = response.headers.get('last-modified');
+    const hasStrongEtag = Boolean(rawEtag && strongEtag.test(rawEtag));
+    const validator = hasStrongEtag
+      ? { etag: rawEtag, ifRange: rawEtag, key: rawEtag }
+      : lastModified
+        ? { lastModified, ifRange: lastModified, key: `lm:${lastModified}` }
+        : { key: `size:${size}` };
     if (expectedSize !== undefined && size !== expectedSize) {
       response.body.destroy();
       return null;
     }
-    if (!Number.isSafeInteger(size) || size < minimumParallelSize || !strongEtag.test(etag) || !validRange(response, 0, 0, size, etag)) {
+    const acceptRanges = (response.headers.get('accept-ranges') || '').toLowerCase();
+    const canParallel = Number.isSafeInteger(size) && size >= minimumParallelSize &&
+      validRange(response, 0, 0, size, validator) &&
+      (hasStrongEtag || Boolean(lastModified) || acceptRanges === 'bytes' || response.status === 206);
+    if (!canParallel) {
       if (stageFull && response.status === 206 && Number.isSafeInteger(size) && size > 0) {
         response.body.destroy();
         response = await request(target,headersFor(target),probeSignal);
@@ -217,11 +251,14 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
     }
     if (probeBytes !== 1) return null;
     clearTimeout(deadline);
-    // Give fast workers more ranges to pick up when a shared HLS source delivers one slowly.
+    // Give fast workers more ranges to pick up when a shared or congested CDN delivers one slowly.
+    const effectiveConnections = Math.max(1, Math.min(12, recommendedConcurrencyForHost(target.host, connections)));
     const rangeLimit = (expectedSize === undefined ? 16 : 4) * MiB;
-    const chunkCount = Math.max(connections, Math.ceil(size / rangeLimit));
+    const chunkCount = Math.max(effectiveConnections, Math.ceil(size / rangeLimit));
     const chunkSize = Math.ceil(size / chunkCount);
-    const checkpoint = recovery && await rangeCheckpoint(recovery,target,size,etag,chunkSize);
+    const checkpoint = recovery && (validator.etag || validator.lastModified)
+      ? await rangeCheckpoint(recovery, target, size, validator.key, chunkSize)
+      : null;
     const destination = checkpoint?.file ?? file;
     if (!checkpoint) {
       const output = await open(file, 'wx');
@@ -231,7 +268,20 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
     }
     const controller = new AbortController();
     const transferSignal = AbortSignal.any([signal, controller.signal]);
-    let offset = 0;
+    const pendingTasks = [];
+    for (let pos = 0; pos < size; pos += chunkSize) {
+      if (checkpoint?.completed.has(pos)) continue;
+      pendingTasks.push({
+        start: pos,
+        end: Math.min(size, pos + chunkSize) - 1,
+        checkpointStart: pos,
+        splitFrom: null,
+      });
+    }
+    // Track how many sub-slices remain before a checkpoint block can be committed safely.
+    const blockRemaining = new Map();
+    for (const task of pendingTasks) blockRemaining.set(task.checkpointStart, 1);
+    const activeTasks = new Set();
     let received = 0;
     let savedBytes = 0;
     let completedChunks = checkpoint?.completed.size ?? 0;
@@ -253,78 +303,252 @@ export async function prefetchRanges(source, cookies, staging, signal, onProgres
         savedBytes,
       });
     }
+    function medianPeerThroughput(exclude) {
+      const now = performance.now();
+      const rates = [];
+      for (const t of activeTasks) {
+        if (t === exclude) continue;
+        const dt = now - t.startedAt;
+        if (dt >= 500 && t.bytesInTask > 0) rates.push((t.bytesInTask * 1000) / dt);
+      }
+      if (!rates.length) return 0;
+      rates.sort((a, b) => a - b);
+      return rates[Math.floor(rates.length / 2)];
+    }
+    const idleWaiters = new Set();
+    function wakeIdleWorkers() {
+      for (const wake of idleWaiters) wake();
+      idleWaiters.clear();
+    }
+    async function waitForTailCheck(ms) {
+      await new Promise((resolve, reject) => {
+        const onAbort = () => { cleanup(); reject(transferSignal.reason); };
+        const timer = setTimeout(() => { cleanup(); resolve(); }, ms);
+        const wake = () => { cleanup(); resolve(); };
+        function cleanup() {
+          clearTimeout(timer);
+          idleWaiters.delete(wake);
+          transferSignal.removeEventListener('abort', onAbort);
+        }
+        idleWaiters.add(wake);
+        transferSignal.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+    function stealTailTask() {
+      const now = performance.now();
+      const medianRate = medianPeerThroughput(null);
+      let victim = null;
+      let bestRemaining = 0;
+      for (const t of activeTasks) {
+        const remaining = t.end - t.position + 1;
+        if (remaining < minSplitRemaining * 2) continue;
+        const ageMs = now - t.startedAt;
+        const idleMs = now - t.lastDataAt;
+        const rate = ageMs > 0 ? (t.bytesInTask * 1000) / ageMs : 0;
+        const etaMs = rate > 0 ? (remaining * 1000) / rate : Infinity;
+        const lagging = idleMs >= 2500 ||
+          (ageMs >= splitTriggerMs && ((medianRate > 0 && rate < medianRate * 0.35) || (rate < 512 * 1024 && etaMs >= 4000)));
+        if (lagging && remaining > bestRemaining) {
+          victim = t;
+          bestRemaining = remaining;
+        }
+      }
+      if (!victim) return null;
+      const splitPoint = victim.position + Math.floor((victim.end - victim.position + 1) / 2);
+      if (splitPoint <= victim.position || splitPoint > victim.end) return null;
+      const stolenEnd = victim.end;
+      victim.end = splitPoint - 1;
+      // Nudge victim's current stream if it has already overshot or will close cleanly once hitting new end.
+      blockRemaining.set(victim.checkpointStart, (blockRemaining.get(victim.checkpointStart) ?? 1) + 1);
+      recordHostEvent(target.host, 'split');
+      return {
+        start: splitPoint,
+        end: stolenEnd,
+        checkpointStart: victim.checkpointStart,
+        splitFrom: victim.start,
+      };
+    }
     const worker = async () => {
       let writer;
       try {
         writer = await open(destination, 'r+');
-        while (offset < size) {
-          const start = offset;
-          let position = start;
-          const end = Math.min(size, start + chunkSize) - 1;
-          offset = end + 1;
-          if (checkpoint?.completed.has(start)) continue;
-          for (let attempt = 0; position <= end; attempt++) {
+        while (true) {
+          transferSignal.throwIfAborted();
+          let task = pendingTasks.shift() ?? stealTailTask();
+          while (!task) {
+            const splittable = [...activeTasks].some(t => (t.end - t.position + 1) >= minSplitRemaining * 2);
+            if (!splittable) break;
+            await waitForTailCheck(250);
             transferSignal.throwIfAborted();
-            if (attempt > 2) throw new Error('Range download interrupted');
-            if (attempt) await sleep(150 * attempt, undefined, {signal:transferSignal});
-            const stalled = new AbortController();
-            const timeout = setTimeout(() => stalled.abort(), 15000);
-            const rangeSignal = AbortSignal.any([transferSignal, stalled.signal]);
-            let part;
-            try {
-              part = await request(target,{...headersFor(target),range:`bytes=${position}-${end}`,'if-range':etag},rangeSignal)
-                .catch(error => {
-                  if (exactSource && error instanceof ApiError) throw error;
-                  return null;
-                });
-              if (!part) continue;
-              if (exactSource) enforceExactResponse(part);
-              if (!validRange(part, position, end, size, etag)) {
-                if (transientStatuses.has(part.status)) continue;
-                throw new Error('Unexpected range response');
-              }
-              const chunks = part.body[Symbol.asyncIterator]();
-              while (true) {
-                const result = await chunks.next().catch(() => null);
-                if (!result && position > end) throw new Error('Range response did not end cleanly');
-                if (!result || result.done) break;
-                timeout.refresh();
-                const chunk = result.value;
-                if (position + chunk.byteLength > end + 1) throw new Error('Range exceeded its declared size');
-                const {bytesWritten} = await writer.write(chunk, 0, chunk.byteLength, position);
-                if (bytesWritten !== chunk.byteLength) throw new Error('Could not write the complete range');
-                position += bytesWritten;
-                received += bytesWritten;
-                onProgress(received / size, received, size, {
-                  completed: completedChunks,
-                  total: chunkCount,
-                  missing: Math.max(0, chunkCount - completedChunks),
-                  corrupted: corruptedChunks,
-                  restored: restoredChunks,
-                  duplicateBytes: 0,
-                  savedBytes,
-                });
-                await paceBandwidth(bytesWritten, transferSignal);
-              }
-              recordHostSuccess(target.host, { bytes: end - start + 1 });
-            } finally {
-              clearTimeout(timeout);
-              part?.body.destroy();
-            }
+            task = pendingTasks.shift() ?? stealTailTask();
           }
-          // A range marker is published only after the body ends and every byte is written.
-          await checkpoint?.commit(start);
-          completedChunks++;
+          if (!task) break;
+          task.position = task.start;
+          task.startedAt = performance.now();
+          task.lastDataAt = task.startedAt;
+          task.bytesInTask = 0;
+          activeTasks.add(task);
+          try {
+            let noProgressAttempts = 0;
+            let totalReconnects = 0;
+            let useFreshSocket = false;
+            while (task.position <= task.end) {
+              transferSignal.throwIfAborted();
+              const hostWait = checkHostBackoff(target.host);
+              if (hostWait > 0) {
+                await sleep(Math.min(hostWait * 1000, 10_000), undefined, { signal: transferSignal });
+              }
+              if (noProgressAttempts > maxNoProgressRetries || totalReconnects > maxTotalChunkReconnects) {
+                throw new Error('Range download interrupted');
+              }
+              if (noProgressAttempts > 0 || totalReconnects > 0) {
+                const delayMs = noProgressAttempts > 0
+                  ? computeBackoffMs(noProgressAttempts - 1, { baseMs: 220, maxMs: 9000 })
+                  : 120;
+                await sleep(delayMs, undefined, { signal: transferSignal });
+              }
+              const beforePosition = task.position;
+              const reqStarted = performance.now();
+              const stalled = new AbortController();
+              const timeout = setTimeout(() => stalled.abort(), slowSocketIdleMs);
+              const rangeSignal = AbortSignal.any([transferSignal, stalled.signal]);
+              let part;
+              try {
+                const reqHeaders = {
+                  ...headersFor(target),
+                  range: `bytes=${task.position}-${task.end}`,
+                  ...(validator.ifRange ? { 'if-range': validator.ifRange } : {}),
+                };
+                part = await request(target, reqHeaders, rangeSignal, { freshSocket: useFreshSocket })
+                  .catch(error => {
+                    transferSignal.throwIfAborted();
+                    if (exactSource && error instanceof ApiError) throw error;
+                    return null;
+                  });
+                transferSignal.throwIfAborted();
+                if (!part) {
+                  noProgressAttempts++;
+                  totalReconnects++;
+                  useFreshSocket = true;
+                  recordHostFailure(target.host);
+                  recordHostEvent(target.host, 'reconnect');
+                  continue;
+                }
+                if (exactSource) enforceExactResponse(part);
+                if (part.status === 429) {
+                  const waitSec = parseRetryAfterSeconds(part.headers.get('retry-after'), 4);
+                  recordHostThrottle(target.host, waitSec);
+                  noProgressAttempts++;
+                  totalReconnects++;
+                  useFreshSocket = true;
+                  recordHostEvent(target.host, 'reconnect');
+                  continue;
+                }
+                if (!validRange(part, task.position, task.end, size, validator)) {
+                  if (transientStatuses.has(part.status)) {
+                    noProgressAttempts++;
+                    totalReconnects++;
+                    useFreshSocket = true;
+                    recordHostFailure(target.host);
+                    recordHostEvent(target.host, 'reconnect');
+                    continue;
+                  }
+                  throw new Error('Unexpected range response');
+                }
+                const expectedEndAtRequest = task.end;
+                const chunks = part.body[Symbol.asyncIterator]();
+                let slowCheckAt = performance.now();
+                let slowCheckBytes = task.bytesInTask;
+                while (task.position <= task.end) {
+                  const result = await chunks.next().catch(() => null);
+                  if (!result && task.position > task.end) break;
+                  if (!result || result.done) break;
+                  timeout.refresh();
+                  const chunk = result.value;
+                  const maxWritable = task.end - task.position + 1;
+                  if (maxWritable <= 0) break;
+                  // Respect original request end for strict overrun detection when not narrowed by work-stealing.
+                  if (task.position + chunk.byteLength > expectedEndAtRequest + 1) {
+                    throw new Error('Range exceeded its declared size');
+                  }
+                  const slice = chunk.byteLength > maxWritable ? chunk.subarray(0, maxWritable) : chunk;
+                  const { bytesWritten } = await writer.write(slice, 0, slice.byteLength, task.position);
+                  if (bytesWritten !== slice.byteLength) throw new Error('Could not write the complete range');
+                  task.position += bytesWritten;
+                  task.bytesInTask += bytesWritten;
+                  task.lastDataAt = performance.now();
+                  received += bytesWritten;
+                  onProgress(received / size, received, size, {
+                    completed: completedChunks,
+                    total: chunkCount,
+                    missing: Math.max(0, chunkCount - completedChunks),
+                    corrupted: corruptedChunks,
+                    restored: restoredChunks,
+                    duplicateBytes: 0,
+                    savedBytes,
+                  });
+                  await paceBandwidth(bytesWritten, transferSignal);
+                  // Active degraded-route eviction: if this socket crawls far below peer median or < 96 KB/s for 4s, refresh TCP route.
+                  const now = performance.now();
+                  if (now - slowCheckAt >= 4000 && (task.end - task.position + 1) >= 512 * 1024) {
+                    const localRate = ((task.bytesInTask - slowCheckBytes) * 1000) / (now - slowCheckAt);
+                    const peerMedian = medianPeerThroughput(task);
+                    slowCheckAt = now;
+                    slowCheckBytes = task.bytesInTask;
+                    if (localRate < 96 * 1024 && (peerMedian === 0 || peerMedian > 256 * 1024) ||
+                        peerMedian > 256 * 1024 && localRate < Math.min(96 * 1024, peerMedian * 0.12)) {
+                      useFreshSocket = true;
+                      recordHostEvent(target.host, 'reconnect');
+                      break;
+                    }
+                  }
+                }
+                if (task.position > beforePosition) {
+                  const progressed = task.position - beforePosition;
+                  noProgressAttempts = 0;
+                  if (task.position <= task.end) {
+                    totalReconnects++;
+                    useFreshSocket = true;
+                    recordHostEvent(target.host, 'reconnect');
+                  } else {
+                    recordHostSuccess(target.host, {
+                      bytes: progressed,
+                      durationMs: Math.max(1, performance.now() - reqStarted),
+                    });
+                  }
+                } else if (task.position <= task.end) {
+                  transferSignal.throwIfAborted();
+                  noProgressAttempts++;
+                  totalReconnects++;
+                  useFreshSocket = true;
+                  recordHostFailure(target.host);
+                  recordHostEvent(target.host, 'reconnect');
+                }
+              } finally {
+                clearTimeout(timeout);
+                part?.body.destroy();
+              }
+            }
+          } finally {
+            activeTasks.delete(task);
+            wakeIdleWorkers();
+          }
+          // Commit checkpoint block only once all sub-slices of that block finish cleanly.
+          const leftInBlock = (blockRemaining.get(task.checkpointStart) ?? 1) - 1;
+          blockRemaining.set(task.checkpointStart, leftInBlock);
+          if (leftInBlock <= 0) {
+            await checkpoint?.commit(task.checkpointStart);
+            completedChunks++;
+          }
         }
       } catch (error) {
-        recordHostFailure(target.host);
         controller.abort(error);
         throw error;
       } finally {
         await writer?.close();
       }
     };
-    const results = await Promise.allSettled(Array.from({length:connections}, worker));
+    const results = await Promise.allSettled(Array.from({ length: effectiveConnections }, worker));
     transferSignal.throwIfAborted();
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     return destination;
