@@ -15,7 +15,7 @@
 | 平台 | 发行文件 | 支持状态 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **Windows x64** | `VideoSave-1.3.2-Setup.exe`、`VideoSave-1.3.2-win-x64-offline.zip`、`VideoSave-1.3.2.zip` | **正式支持（未签名）** | 图形化向导（免管理员、不改 PATH），已通过无依赖与断网离线实测；暂未配置付费 Authenticode 证书 |
-| **Linux (x64 / ARM64)** | `videosave_1.3.2_all.deb`、`VideoSave-1.3.2-unix.tar.gz` | **正式支持** | 自动校验自举 Node.js 24 LTS、FFmpeg/FFprobe 8.1.3 与 yt-dlp；x64 已通过 Ubuntu 24.04 CI 验证 |
+| **Linux (x64 / ARM64)** | `videosave_1.3.2-1_all.deb`、`VideoSave-1.3.2-unix.tar.gz` | **正式支持** | 修订版 DEB 已在 x64 环境实测安装与卸载。Linux 启动器可校验引导 Node.js、FFmpeg 与 yt-dlp。 |
 | **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.2-unix.tar.gz`（含 `Launch VideoSave.command`） | **正式支持（未公证）** | 自动校验引导 Node.js 24 LTS 与 yt-dlp；ARM64 已通过 macOS 15 CI 验证；未含 Apple Developer 公证 |
 | **Android 8–16 / 鸿蒙 4.x** | `VideoSave-1.3.2-android-debug.apk` | **测试版 (Beta)** | 独立 APK，免 Root/Termux（内置 Bilibili / 静态 DASH `MediaMuxer` / 严格 416 / JSON 备份导出，24/24 JVM 单测 + Android 16 模拟器实测通过）；正式签名待配置密钥，华为 Mate 60 Pro 待真机验收，详见 [Android 与鸿蒙指南](docs/android-harmonyos.md) |
 | **HarmonyOS NEXT (5.0+)** | — | **计划支持** | 纯血鸿蒙不支持原生 APK，ArkTS/ArkUI 路线图见 [docs/android-harmonyos.md](docs/android-harmonyos.md) |

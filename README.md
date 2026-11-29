@@ -15,7 +15,7 @@ Find the video playing in your browser, verify real quality availability, and sa
 | Platform | Artifact | Support Status | Notes |
 | :--- | :--- | :--- | :--- |
 | **Windows x64** | `VideoSave-1.3.2-Setup.exe`, `VideoSave-1.3.2-win-x64-offline.zip`, `VideoSave-1.3.2.zip` | **Official (Unsigned)** | Native WinForms setup wizard, zero admin rights, zero PATH changes, verified offline & clean-room install (no paid Authenticode cert yet) |
-| **Linux (x64 / ARM64)** | `videosave_1.3.2_all.deb`, `VideoSave-1.3.2-unix.tar.gz` | **Official** | Auto-bootstraps SHA-256 verified Node.js 24 LTS, FFmpeg/FFprobe 8.1.3 & yt-dlp; x64 verified on Ubuntu 24.04 CI |
+| **Linux (x64 / ARM64)** | `videosave_1.3.2-1_all.deb`, `VideoSave-1.3.2-unix.tar.gz` | **Official** | The Debian revision was installed and removed on x64. Linux launchers can bootstrap verified Node.js, FFmpeg, and yt-dlp. |
 | **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.2-unix.tar.gz` (`Launch VideoSave.command`) | **Official (Unsigned)** | Auto-bootstraps verified Node.js 24 LTS & yt-dlp; ARM64 verified on macOS 15 CI; Apple Developer notarization not included |
 | **Android 8–16 & HarmonyOS 4.x** | `VideoSave-1.3.2-android-debug.apk` | **Beta** | Standalone APK (native Bilibili, Static DASH `MediaMuxer`, strict HTTP 416, 4-tab UI, 24/24 JVM tests + live Android 16 Emulator E2E); debug-signed until release keystore Secrets are configured; physical Mate 60 Pro sign-off pending; see [Android & HarmonyOS Guide](docs/android-harmonyos.md) |
 | **HarmonyOS NEXT (5.0+)** | — | **Planned** | Does not run native Android APKs; ArkTS/ArkUI roadmap documented in [docs/android-harmonyos.md](docs/android-harmonyos.md) |

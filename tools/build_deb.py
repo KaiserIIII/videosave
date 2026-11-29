@@ -4,7 +4,7 @@ import argparse
 import gzip
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import tarfile
 from tempfile import NamedTemporaryFile
 
@@ -28,8 +28,15 @@ def ar_member(name: str, payload: bytes) -> bytes:
 
 def make_tar_gz(entries: dict[str, tuple[bytes, int]]) -> bytes:
     buf = io.BytesIO()
+    directories = {parent for name in entries for parent in PurePosixPath(name).parents if parent.parts}
     with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.GNU_FORMAT) as tar:
+            for directory in sorted(directories):
+                info = tarfile.TarInfo(name=f"./{directory.as_posix()}")
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o755
+                info.uname = info.gname = "root"
+                tar.addfile(info)
             for name, (content, mode) in sorted(entries.items()):
                 info = tarfile.TarInfo(name=name)
                 info.size = len(content)
@@ -43,9 +50,10 @@ def make_tar_gz(entries: dict[str, tuple[bytes, int]]) -> bytes:
     return buf.getvalue()
 
 
-def build_deb(dist_dir: Path) -> Path:
+def build_deb(dist_dir: Path, revision: int | None = None) -> Path:
     manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
     version = release_version(manifest)
+    package_version = f"{version}-{revision}" if revision is not None else version
     name = f"VideoSave-{version}"
     unix_entries = package_entries(manifest)[f"{name}-unix.tar.gz"]
 
@@ -83,7 +91,7 @@ def build_deb(dist_dir: Path) -> Path:
     installed_kb = max(1, (total_bytes + 1023) // 1024)
     control_text = (
         "Package: videosave\n"
-        f"Version: {version}\n"
+        f"Version: {package_version}\n"
         "Section: video\n"
         "Priority: optional\n"
         "Architecture: all\n"
@@ -103,7 +111,7 @@ def build_deb(dist_dir: Path) -> Path:
     deb_bytes = b"!<arch>\n" + ar_member("debian-binary", b"2.0\n") + ar_member("control.tar.gz", control_tar) + ar_member("data.tar.gz", data_tar)
 
     dist_dir.mkdir(parents=True, exist_ok=True)
-    out = dist_dir / f"videosave_{version}_all.deb"
+    out = dist_dir / f"videosave_{package_version}_all.deb"
     with NamedTemporaryFile(dir=dist_dir, delete=False) as tmp:
         staged = Path(tmp.name)
     try:
@@ -117,7 +125,11 @@ def build_deb(dist_dir: Path) -> Path:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
-    out = build_deb(parser.parse_args().dist)
+    parser.add_argument("--revision", type=int, help="Positive Debian packaging revision for an existing VideoSave version")
+    args = parser.parse_args()
+    if args.revision is not None and args.revision < 1:
+        parser.error("--revision must be positive")
+    out = build_deb(args.dist, args.revision)
     print(out.name)
 
 

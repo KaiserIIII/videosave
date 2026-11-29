@@ -52,6 +52,7 @@ jobs:
           node tools/check_doc_consistency.mjs
           python3 tools/build_deb.py
           dpkg-deb --info dist/videosave_*_all.deb
+          dpkg-deb --fsys-tarfile dist/videosave_*_all.deb | tar -tf - | grep '^[.]/opt/videosave/$'
           dpkg-deb --contents dist/videosave_*_all.deb | grep -q '/usr/bin/videosave'
 
   android:

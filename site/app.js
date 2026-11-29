@@ -234,8 +234,13 @@ async function loadReports() {
     const tag = 'v' + version;
     const baseDl = `https://github.com/KaiserIIII/videosave/releases/download/${tag}/`;
     const releasePage = `https://github.com/KaiserIIII/videosave/releases/tag/${tag}`;
+    const debPrefix = `videosave_${version}-`;
+    const debRevisions = (assets ?? []).map(asset => asset.name)
+      .filter(name => name.startsWith(debPrefix) && /^\d+_all\.deb$/.test(name.slice(debPrefix.length)))
+      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+    const debName = debRevisions[0] ?? `videosave_${version}_all.deb`;
     const assetUrl = (name) => {
-      if (!assets) return baseDl + name;
+      if (!assets) return name.endsWith('.deb') ? releasePage : baseDl + name;
       return assets.find(a => a.name === name)?.browser_download_url || releasePage;
     };
     const apkAsset = assets?.find(a => /^VideoSave-.*-android-universal\.apk$/.test(a.name))
@@ -252,7 +257,7 @@ async function loadReports() {
     setLink('dl-win-offline-link', `VideoSave-${version}-win-x64-offline.zip`, 'Offline Portable ZIP');
     setLink('dl-win-link', `VideoSave-${version}.zip`, 'Lite ZIP');
     setLink('dl-apk-link', apkName);
-    setLink('dl-deb-link', `videosave_${version}_all.deb`, `videosave_${version}_all.deb`);
+    setLink('dl-deb-link', debName, assets ? debName : 'Debian / Ubuntu');
     setLink('dl-unix-link', `VideoSave-${version}-unix.tar.gz`, `VideoSave-${version}-unix.tar.gz`);
     setLink('dl-ext-link', `VideoSave-${version}-extension.zip`, 'Chromium ZIP');
     setLink('dl-fx-link', `VideoSave-${version}-firefox.zip`, 'Firefox ZIP');
@@ -279,8 +284,8 @@ async function loadReports() {
       },
       linux: {
         title: currentLang === 'zh' ? '已为您识别设备（Linux）：' : 'Recommended for Linux:',
-        desc: currentLang === 'zh' ? `Debian/Ubuntu 推荐 videosave_${version}_all.deb，其他发行版推荐 unix.tar.gz` : `Debian/Ubuntu .deb package videosave_${version}_all.deb or portable unix.tar.gz`,
-        file: `videosave_${version}_all.deb`,
+        desc: currentLang === 'zh' ? 'Debian 与 Ubuntu 使用 DEB 包，其他发行版可用便携归档' : 'Use the DEB on Debian or Ubuntu and the portable archive on other distributions.',
+        file: debName,
       },
     };
     const rec = recMap[osKind] || recMap.windows;
@@ -291,7 +296,7 @@ async function loadReports() {
     if (dEl) dEl.textContent = rec.desc;
     if (cEl) {
       cEl.href = assetUrl(rec.file);
-      cEl.textContent = rec.file + ' ↗';
+      cEl.textContent = (!assets && osKind === 'linux' ? (currentLang === 'zh' ? '查看发行文件' : 'View release files') : rec.file) + ' ↗';
     }
   }
 

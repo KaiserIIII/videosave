@@ -19,11 +19,13 @@ Choose one of three official options:
 
 ## 2. Linux (x64 & ARM64) and macOS (Apple Silicon & Intel)
 
-- **Debian / Ubuntu**: Install `videosave_1.3.2_all.deb` via `sudo apt install ./videosave_1.3.2_all.deb` (registers `videosave`, `videosave-cli`, `videosave-mcp`).
+- **Debian / Ubuntu**: Download the Debian revision `videosave_1.3.2-1_all.deb` and run `sudo apt install ./videosave_1.3.2-1_all.deb`. Use `sudo apt remove videosave` to remove the package. It includes the `videosave`, `videosave-cli`, and `videosave-mcp` commands. The revision fixes the package layout and keeps the application at v1.3.2. [Debian revision](https://github.com/KaiserIIII/videosave/releases/download/v1.3.2/videosave_1.3.2-1_all.deb) · [Revision SHA-256](https://github.com/KaiserIIII/videosave/releases/download/v1.3.2/SHA256SUMS-Debian-1.3.2-1.txt)
 - **Other Linux Distros & macOS**: Extract `VideoSave-1.3.2-unix.tar.gz` and run `./tools/start-unix.sh` (or double-click `Launch VideoSave.command` on macOS).
   - **Linux x64 & ARM64**: Automatically downloads and SHA-256-verifies Node.js `24.22.3`, **FFmpeg/FFprobe `8.1.3`** (immutable BtbN release `autobuild-2026-11-27-12-42`), and `yt-dlp 2026.11.23` into `~/.local/share/videosave/tools` if not already installed on the system.
   - **macOS (Apple Silicon & Intel)**: Automatically downloads and SHA-256-verifies Node.js `24.22.3` and `yt-dlp 2026.11.23`, reuses Homebrew/system FFmpeg (`/opt/homebrew/bin/ffmpeg` or `/usr/local/bin/ffmpeg`), and prints exact `brew install ffmpeg` guidance if FFmpeg is absent.
   - *Honesty note*: CI verifies Ubuntu 24.04 x64 and macOS 15 ARM64 directly; Linux ARM64 and Intel macOS binaries use pinned official upstream SHA-256 hashes but are not executed on physical ARM64 Linux / Intel Mac CI runners. macOS packages are not Apple Developer ID notarized (right-click → Open on first run).
+
+The project also hosts a [Scoop bucket](https://github.com/KaiserIIII/scoop-videosave) and a [Homebrew tap](https://github.com/KaiserIIII/homebrew-videosave). See each source for the package commands and current validation scope.
 
 ## 3. Android 8–16 & Huawei Mate 60 Pro (HarmonyOS 4.x) — Beta APK
 
