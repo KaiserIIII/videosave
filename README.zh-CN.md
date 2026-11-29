@@ -6,7 +6,7 @@
 
 [English](README.md) · [官方产品网站](https://kaiseriiii.github.io/videosave/) · [下载 v1.3.2](https://github.com/KaiserIIII/videosave/releases/latest) · [Android 与鸿蒙指南](docs/android-harmonyos.md) · [安全审查报告](docs/security-audit-v1.3.1.md)
 
-[更新日志](CHANGELOG.md#132) · [AI 与 CLI 实战手册](docs/ai-recipes.zh-CN.md) · [DSH 接入指南](docs/dsh-guide.zh-CN.md) · [常见问题](docs/faq.md) · [兼容性实测](docs/compatibility-report.zh-CN.md) · [社区讨论](https://github.com/KaiserIIII/videosave/discussions) · [反馈问题](https://github.com/KaiserIIII/videosave/issues/new/choose)
+[更新日志](CHANGELOG.md#132) · [AI 与 CLI 实战手册](docs/ai-recipes.zh-CN.md) · [DSH 接入指南](docs/dsh-guide.zh-CN.md) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) · [常见问题](docs/faq.md) · [兼容性实测](docs/compatibility-report.zh-CN.md) · [社区讨论](https://github.com/KaiserIIII/videosave/discussions) · [反馈问题](https://github.com/KaiserIIII/videosave/issues/new/choose)
 
 扫描网页视频、实测验证可用画质并高速可靠保存。视频快存免费开源、本地优先、**零 npm 第三方依赖**。**v1.3.2**（基于 `v1.3.1` 实测基线的稳定性修缮版，修复 MV3 Service Worker 就绪态与 XHR-JSON 响应收尾竞争）提供内置 **Bilibili 原生下载引擎**（无需安装 `yt-dlp`，**11/11 真实公网视频完整下载并经 FFprobe + 解码验证 100% 通过，11/11 画质协商与成片完全一致，严格拒绝不满足的 `exact:HEIGHT`**）、Internet Archive / Wikimedia Commons 原生适配器、经 **Android 16 模拟器端到端实测** 的 Android 静态 DASH `MediaMuxer` 与历史备份迁移、统一 `quick`/`standard`/`deep` 验证等级、加固 DSH-12 递归 OS 审计、含同并发对照组的公平 3 轮竞品基准、Windows 图形化 `Setup.exe` / 真离线便携包、Linux x64/ARM64 全自动校验自举（Node 24 + FFmpeg 8.1 + yt-dlp）、本机管理中心（`/console`）与 27 个 MCP 工具。
 
