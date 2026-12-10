@@ -27,8 +27,16 @@ jobs:
           $current = Join-Path $env:SCOOP 'apps/scoop/current'
           New-Item -ItemType Directory -Path (Split-Path $current) -Force | Out-Null
           Move-Item (Join-Path $expanded "Scoop-$version") $current
+          New-Item -ItemType Directory -Path (Join-Path $env:SCOOP 'shims') -Force | Out-Null
           $scoop = Join-Path $current 'bin/scoop.ps1'
           $manifest = (Resolve-Path 'packaging/scoop/videosave.json').Path
+          $candidate = Get-Content $manifest -Raw | ConvertFrom-Json -AsHashtable
+          $candidate['architecture'] = @{ '64bit' = @{ url = $candidate['url']; hash = $candidate['hash'] } }
+          $candidate.Remove('url'); $candidate.Remove('hash')
+          $candidate['autoupdate']['architecture'] = @{ '64bit' = @{ url = $candidate['autoupdate']['url'] } }
+          $candidate['autoupdate'].Remove('url')
+          $manifest = Join-Path $env:RUNNER_TEMP 'videosave.json'
+          $candidate | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifest -Encoding utf8
           & $scoop install $manifest
           if ($LASTEXITCODE -ne 0) { throw 'Scoop install failed.' }
           $installed = Join-Path $env:SCOOP 'apps/videosave/current'
