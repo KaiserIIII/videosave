@@ -29,15 +29,10 @@ jobs:
           Move-Item (Join-Path $expanded "Scoop-$version") $current
           New-Item -ItemType Directory -Path (Join-Path $env:SCOOP 'shims') -Force | Out-Null
           $scoop = Join-Path $current 'bin/scoop.ps1'
-          $manifest = (Resolve-Path 'packaging/scoop/videosave.json').Path
-          $candidate = Get-Content $manifest -Raw | ConvertFrom-Json -AsHashtable
-          $candidate['architecture'] = @{ '64bit' = @{ url = $candidate['url']; hash = $candidate['hash'] } }
-          $candidate.Remove('url'); $candidate.Remove('hash')
-          $candidate['autoupdate']['architecture'] = @{ '64bit' = @{ url = $candidate['autoupdate']['url'] } }
-          $candidate['autoupdate'].Remove('url')
-          $manifest = Join-Path $env:RUNNER_TEMP 'videosave.json'
-          $candidate | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifest -Encoding utf8
-          & $scoop install $manifest
+          New-Item -ItemType Directory -Path (Join-Path $env:SCOOP 'buckets') -Force | Out-Null
+          & $scoop bucket add videosave "$env:GITHUB_WORKSPACE"
+          if ($LASTEXITCODE -ne 0) { throw 'Scoop bucket registration failed.' }
+          & $scoop install --no-update-scoop videosave/videosave
           if ($LASTEXITCODE -ne 0) { throw 'Scoop install failed.' }
           $installed = Join-Path $env:SCOOP 'apps/videosave/current'
           if (!(Test-Path (Join-Path $installed 'Start VideoSave.cmd'))) { throw 'Missing launcher.' }
@@ -49,4 +44,5 @@ jobs:
           & $scoop uninstall videosave
           if ($LASTEXITCODE -ne 0) { throw 'Scoop uninstall failed.' }
           if (Test-Path $installed) { throw 'Installed launcher still present.' }
+          & $scoop bucket rm videosave
           if (@(Get-ChildItem (Join-Path $env:SCOOP 'shims') -Filter 'videosave.*').Count) { throw 'Stale Scoop shim.' }
