@@ -30,8 +30,10 @@ jobs:
           New-Item -ItemType Directory -Path (Join-Path $env:SCOOP 'shims') -Force | Out-Null
           $scoop = Join-Path $current 'bin/scoop.ps1'
           New-Item -ItemType Directory -Path (Join-Path $env:SCOOP 'buckets') -Force | Out-Null
-          & $scoop bucket add videosave "$env:GITHUB_WORKSPACE"
-          if ($LASTEXITCODE -ne 0) { throw 'Scoop bucket registration failed.' }
+          $bucket = Join-Path $env:SCOOP 'buckets/videosave'
+          git clone --quiet --depth 1 --branch scoop-windows-validation https://github.com/KaiserIIII/videosave.git $bucket
+          if ($LASTEXITCODE -ne 0) { throw 'Scoop test bucket clone failed.' }
+          & $scoop bucket list
           & $scoop install --no-update-scoop videosave/videosave
           if ($LASTEXITCODE -ne 0) { throw 'Scoop install failed.' }
           $installed = Join-Path $env:SCOOP 'apps/videosave/current'
