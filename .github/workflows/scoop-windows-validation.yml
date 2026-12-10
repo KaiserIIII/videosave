@@ -1,0 +1,44 @@
+name: Temporary VideoSave Scoop validation
+on:
+  push:
+    branches: [scoop-windows-validation]
+    paths: ['.github/workflows/scoop-windows-validation.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate the VideoSave manifest with Scoop on Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:SCOOP = Join-Path $env:RUNNER_TEMP 'videosave-scoop'
+          $env:SCOOP_GLOBAL = Join-Path $env:RUNNER_TEMP 'videosave-scoop-global'
+          $version = 'fdd8f6a77e42e9650a53b0a6f033b92f263e6dc5'
+          $archive = Join-Path $env:RUNNER_TEMP 'scoop-pinned.zip'
+          $expanded = Join-Path $env:RUNNER_TEMP 'scoop-pinned'
+          Invoke-WebRequest "https://codeload.github.com/ScoopInstaller/Scoop/zip/$version" -OutFile $archive
+          Expand-Archive $archive $expanded
+          $current = Join-Path $env:SCOOP 'apps/scoop/current'
+          New-Item -ItemType Directory -Path (Split-Path $current) -Force | Out-Null
+          Move-Item (Join-Path $expanded "Scoop-$version") $current
+          $scoop = Join-Path $current 'bin/scoop.ps1'
+          $manifest = (Resolve-Path 'packaging/scoop/videosave.json').Path
+          & $scoop install $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Scoop install failed.' }
+          $installed = Join-Path $env:SCOOP 'apps/videosave/current'
+          if (!(Test-Path (Join-Path $installed 'Start VideoSave.cmd'))) { throw 'Missing launcher.' }
+          $shims = @(Get-ChildItem (Join-Path $env:SCOOP 'shims') -Filter 'videosave.*')
+          if (!$shims.Count) { throw 'Missing Scoop shim.' }
+          $env:PATH = (Join-Path $env:SCOOP 'shims') + ';' + $env:PATH
+          cmd.exe /d /c 'videosave -SetupOnly -SkipPlatform'
+          if ($LASTEXITCODE -ne 0) { throw 'Scoop shim could not run the launcher.' }
+          & $scoop uninstall videosave
+          if ($LASTEXITCODE -ne 0) { throw 'Scoop uninstall failed.' }
+          if (Test-Path $installed) { throw 'Installed launcher still present.' }
+          if (@(Get-ChildItem (Join-Path $env:SCOOP 'shims') -Filter 'videosave.*').Count) { throw 'Stale Scoop shim.' }
