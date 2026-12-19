@@ -8,7 +8,13 @@
 
 [Changelog](CHANGELOG.md#133) · [AI & CLI Cookbook](docs/ai-recipes.md) · [DSH Guide](docs/dsh-guide.md) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) · [FAQ](docs/faq.md) · [Compatibility Results](docs/compatibility-report.zh-CN.md) · [Discussions](https://github.com/KaiserIIII/videosave/discussions) · [Report an Issue](https://github.com/KaiserIIII/videosave/issues/new/choose)
 
-Find the video playing in your browser, verify real quality availability, and save it reliably. VideoSave is free, MIT-licensed, local-first, and built with **zero third-party npm dependencies**. Version **1.3.3** (**Download Resilience**) adds **standalone browser multi-connection Range downloads** (OPFS SHA-256 checkpoints with strict strong-`ETag` / `Last-Modified` validation), **automatic browser interruption reconnect & resume**, **adaptive per-host concurrency flow control**, and **dynamic slow-tail splitting (Work-Stealing)** with strict `Retry-After` & access-denial boundaries — verified across 4.27 GiB of fault-injected large files (500 MiB, 700 MiB, 1 GiB, and 2.1 GiB > 2 GB, max peak RSS 161.1 MiB; [v1.3.3-large-file-integrity.json](docs/compatibility-data/v1.3.3-large-file-integrity.json)) and controlled `v1.3.2` vs `v1.3.3` resilience benchmarks ([v1.3.3-resilience-comparison.json](docs/compatibility-data/v1.3.3-resilience-comparison.json)). It builds on the verified `v1.3.1`/`v1.3.2` foundation: built-in **Native Bilibili Engine** (zero `yt-dlp` required, **11/11 real public Bilibili videos verified** with **11/11 quality negotiation consistency**), native Internet Archive & Wikimedia Commons adapters, Android Static DASH (`MediaMuxer`) + strict HTTP 416 verified live on **Android 16 Emulator**, hardened DSH-12 recursive OS audit, Windows graphical `Setup.exe` & Offline Portable ZIP, Linux x64/ARM64 self-bootstrapping & `.deb`, Local Management Center (`/console`), and 27 MCP tools for DSH, Codex, Claude, Cursor, and Antigravity.
+VideoSave finds media in your browser and saves it locally. Use the browser extension on its own, manage downloads in the desktop console or automate a queue through MCP. The JavaScript tools use no third-party npm packages.
+
+**What happens if the file changes halfway through?** VideoSave checks the remote version before joining byte ranges. In a [controlled 24 MiB transfer](https://github.com/KaiserIIII/videosave/blob/main/docs/compatibility-data/v1.3.3-resilience-comparison.json), the fault scenario combined rate limiting and connection drops. The v1.3.2 parallel transfer stopped early. v1.3.3 finished with a verified file.
+
+[Reproduce the failure modes](https://github.com/KaiserIIII/videosave/blob/main/docs/range-recovery.md) · [Four large-file hash checks, 4.27 GiB](https://github.com/KaiserIIII/videosave/blob/main/docs/compatibility-data/v1.3.3-large-file-integrity.json) · [Installation guide](docs/install.md)
+
+![VideoSave Local Management Center](docs/screenshots/console-desktop.png)
 
 ## Platform Support Matrix
 
@@ -42,8 +48,6 @@ Find the video playing in your browser, verify real quality availability, and sa
 | **Codex CLI** | Verified (`config.toml`) | Compatible (standard stdio MCP) | Pending independent host client run |
 | **Claude Code / Claude Desktop** | Verified (JSON / CLI) | Compatible (standard stdio MCP) | Pending independent host client run |
 | **Cursor / Antigravity** | Verified (JSON) | Compatible (standard stdio MCP) | Pending independent host client run |
-
-![VideoSave Local Management Center](docs/screenshots/console-desktop.png)
 
 ![VideoSave in Microsoft Edge](docs/videosave-0.9-detection.png)
 

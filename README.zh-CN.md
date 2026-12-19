@@ -8,7 +8,13 @@
 
 [更新日志](CHANGELOG.md#133) · [AI 与 CLI 实战手册](docs/ai-recipes.zh-CN.md) · [DSH 接入指南](docs/dsh-guide.zh-CN.md) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) · [常见问题](docs/faq.md) · [兼容性实测](docs/compatibility-report.zh-CN.md) · [社区讨论](https://github.com/KaiserIIII/videosave/discussions) · [反馈问题](https://github.com/KaiserIIII/videosave/issues/new/choose)
 
-扫描网页视频、实测验证可用画质并高速可靠保存。视频快存免费开源、本地优先、**零 npm 第三方依赖**。**v1.3.3（Download Resilience）**聚焦真实高并发与弱网下载稳定性，新增**独立浏览器多连接加速**（OPFS 分片级 SHA-256 断点与强 `ETag`/`Last-Modified` 严格校验）、**自动断点重连与半开停滞刷新**、**按域名自适应流控**及**动态慢尾拆分（Work-Stealing）**（严格遵守 `Retry-After` 与访问拒绝边界，区分低带宽稳态网络与劣化链路），已完成 500 MiB / 700 MiB / 1 GiB / 2.1 GiB（> 2 GB）共 4.27 GiB 故障注入大文件 SHA-256 核验（峰值内存 ≤ 161.1 MiB，[v1.3.3-large-file-integrity.json](docs/compatibility-data/v1.3.3-large-file-integrity.json)）与 `v1.3.2` vs `v1.3.3` 同条件对照实测（[v1.3.3-resilience-comparison.json](docs/compatibility-data/v1.3.3-resilience-comparison.json)）。完整继承内置 **Bilibili 原生下载引擎**（**11/11 真实公网视频 100% 验证且画质协商一致**）、Internet Archive / Wikimedia Commons 原生适配器、经 **Android 16 模拟器端到端实测** 的 Android 静态 DASH `MediaMuxer`、加固 DSH-12 递归 OS 审计、Windows 图形化 `Setup.exe` / 离线便携包、Linux 自举与 `.deb`、本机管理中心（`/console`）与 27 个 MCP 工具。
+视频快存可以发现浏览器中播放的媒体并保存到本地。你可以单独使用浏览器扩展，在桌面控制台管理下载，或通过 MCP 自动处理队列。JavaScript 工具没有第三方 npm 依赖。
+
+**下载到一半，源文件换了怎么办？** 视频快存会在拼接分片前核对远端版本。另一次[受控的 24 MiB 传输实验](https://github.com/KaiserIIII/videosave/blob/main/docs/compatibility-data/v1.3.3-resilience-comparison.json)中，测试服务器模拟了限流和断线。v1.3.2 中止了并行传输，v1.3.3 完成了下载并通过文件校验。
+
+[本地复现与设计取舍](https://github.com/KaiserIIII/videosave/blob/main/docs/range-recovery.md) · [4.27 GiB 大文件校验记录](https://github.com/KaiserIIII/videosave/blob/main/docs/compatibility-data/v1.3.3-large-file-integrity.json) · [安装指南](docs/install.md)
+
+![本机管理中心 /console](docs/screenshots/console-desktop.png)
 
 ## 平台支持矩阵
 
@@ -20,8 +26,6 @@
 | **Android 8–16 / 鸿蒙 4.x** | `VideoSave-1.3.3-android-debug.apk` | **测试版 (Beta)** | 独立 APK，免 Root/Termux（内置 Bilibili / 静态 DASH `MediaMuxer` / 严格 416 / JSON 备份导出，24/24 JVM 单测 + Android 16 模拟器实测通过）；正式签名待配置密钥，华为 Mate 60 Pro 待真机验收，详见 [Android 与鸿蒙指南](docs/android-harmonyos.md) |
 | **HarmonyOS NEXT (5.0+)** | — | **计划支持** | 纯血鸿蒙不支持原生 APK，ArkTS/ArkUI 路线图见 [docs/android-harmonyos.md](docs/android-harmonyos.md) |
 | **浏览器扩展** | `VideoSave-1.3.3-extension.zip`、`VideoSave-1.3.3-firefox.zip`、`VideoSave-1.3.3-android-dev.zip` | **本地加载 / 开发版** | 本地直接安装归档。商店候选包 `VideoSave Commons 1.0.0` 独立存放于 `packaging/stores/edition/` 且保持不动。 |
-
-![本机管理中心 /console](docs/screenshots/console-desktop.png)
 
 ![Microsoft Edge 中的 VideoSave 探测面板](docs/videosave-0.9-detection.png)
 
