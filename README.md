@@ -25,7 +25,7 @@ VideoSave finds media in your browser and saves it locally. Use the browser exte
 | **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.3-unix.tar.gz` (`Launch VideoSave.command`) | **Official (Unsigned)** | Auto-bootstraps verified Node.js 24 LTS & yt-dlp; ARM64 verified on macOS 15 CI; Apple Developer notarization not included |
 | **Android 8–16 & HarmonyOS 4.x** | `VideoSave-1.3.3-android-debug.apk` | **Beta** | Standalone APK (native Bilibili, Static DASH `MediaMuxer`, strict HTTP 416, 4-tab UI, 24/24 JVM tests + live Android 16 Emulator E2E); debug-signed until release keystore Secrets are configured; physical Mate 60 Pro sign-off pending; see [Android & HarmonyOS Guide](docs/android-harmonyos.md) |
 | **HarmonyOS NEXT (5.0+)** | — | **Planned** | Does not run native Android APKs; ArkTS/ArkUI roadmap documented in [docs/android-harmonyos.md](docs/android-harmonyos.md) |
-| **Browser Extensions** | `VideoSave-1.3.3-extension.zip`, `VideoSave-1.3.3-firefox.zip`, `VideoSave-1.3.3-android-dev.zip` | **Unpacked / developer release** | Direct-install packages. Separate `VideoSave Commons 1.0.0` store candidate remains untouched under `packaging/stores/edition/`. |
+| **Browser Extensions** | `VideoSave-1.3.3-extension.zip`, `VideoSave-1.3.3-firefox.zip`, `VideoSave-1.3.3-android-dev.zip` | **Unpacked / developer release** | Direct-install packages for the full extension. The separate [VideoSave Commons](https://addons.mozilla.org/en-US/firefox/addon/videosave-commons/) edition is available from Firefox Add-ons. |
 
 ## Verified Public Media Platforms (Honest Evidence-Backed Status)
 
@@ -58,6 +58,8 @@ Advanced and Full Access clients can use standing approvals for selected origins
 Managed MCP can stage supported static DASH and use a public HTTPS CDN observed during playback when the owner enables the option. Use `get_engine_capabilities` to check the managed transfer paths and `get_task_report` to read the engine, elapsed time and result of an owned batch. [Managed MCP guide](docs/mcp.md)
 
 ## Install
+
+**Firefox Add-ons:** [Install VideoSave Commons](https://addons.mozilla.org/en-US/firefox/addon/videosave-commons/). This separate edition saves original WebM and Ogg files up to 100 MiB from Wikimedia Commons only. To install the full VideoSave extension, follow the developer-package instructions below.
 
 Download and extract the release ZIP. The browser extension is in the `extension` folder.
 
