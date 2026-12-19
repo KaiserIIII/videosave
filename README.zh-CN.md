@@ -25,7 +25,7 @@
 | **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.3-unix.tar.gz`（含 `Launch VideoSave.command`） | **正式支持（未公证）** | 自动校验引导 Node.js 24 LTS 与 yt-dlp；ARM64 已通过 macOS 15 CI 验证；未含 Apple Developer 公证 |
 | **Android 8–16 / 鸿蒙 4.x** | `VideoSave-1.3.3-android-debug.apk` | **测试版 (Beta)** | 独立 APK，免 Root/Termux（内置 Bilibili / 静态 DASH `MediaMuxer` / 严格 416 / JSON 备份导出，24/24 JVM 单测 + Android 16 模拟器实测通过）；正式签名待配置密钥，华为 Mate 60 Pro 待真机验收，详见 [Android 与鸿蒙指南](docs/android-harmonyos.md) |
 | **HarmonyOS NEXT (5.0+)** | — | **计划支持** | 纯血鸿蒙不支持原生 APK，ArkTS/ArkUI 路线图见 [docs/android-harmonyos.md](docs/android-harmonyos.md) |
-| **浏览器扩展** | `VideoSave-1.3.3-extension.zip`、`VideoSave-1.3.3-firefox.zip`、`VideoSave-1.3.3-android-dev.zip` | **本地加载 / 开发版** | 本地直接安装归档。商店候选包 `VideoSave Commons 1.0.0` 独立存放于 `packaging/stores/edition/` 且保持不动。 |
+| **浏览器扩展** | `VideoSave-1.3.3-extension.zip`、`VideoSave-1.3.3-firefox.zip`、`VideoSave-1.3.3-android-dev.zip` | **本地加载 / 开发版** | 完整版扩展的本地安装包。独立的 [VideoSave Commons](https://addons.mozilla.org/en-US/firefox/addon/videosave-commons/) 版已在 Firefox 附加组件商店上架。 |
 
 ![Microsoft Edge 中的 VideoSave 探测面板](docs/videosave-0.9-detection.png)
 
@@ -36,6 +36,8 @@
 托管 MCP 支持兼容的静态 DASH。启用关联媒体来源后，可下载正常播放中观察到的公网 HTTPS CDN 媒体。`get_engine_capabilities` 返回支持的传输路径，`get_task_report` 返回该客户端任务的实际引擎、耗时和结果。 [MCP 使用说明](docs/mcp.md)
 
 ## 安装
+
+**Firefox 附加组件商店：**[安装 VideoSave Commons](https://addons.mozilla.org/en-US/firefox/addon/videosave-commons/)。这是独立版本，仅支持保存维基共享资源上不超过 100 MiB 的 WebM 和 Ogg 原文件。完整版 VideoSave 扩展仍按下方步骤使用开发版安装包。
 
 下载并解压发布 ZIP，里面的 `extension` 是浏览器扩展目录。
 
