@@ -228,6 +228,8 @@ Check each item's `status` when a batch finishes. Failed items contain a human-r
 
 ## Develop and build
 
+**[First contribution](CONTRIBUTING.md)** · Check how the extension estimates file size from a partial response. Edit a JSON example and run it with Node.js 24 alone.
+
 Run these commands from the source checkout. Keep Node.js 24, Edge, and FFmpeg available for the tests. Python 3.9+ builds the ZIP files using the standard library.
 
 ```powershell

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The extension now ignores file-size estimates from reversed or out-of-bounds byte ranges and from partial responses with contradictory lengths.
+- 浏览器扩展不再采信倒序、越界或长度互相矛盾的分片所报告的文件总大小。
+
 ## 1.3.3
 
 - **Download Resilience — Standalone Multi-Connection Acceleration, Auto-Reconnect, Adaptive Flow Control & Dynamic Slow-Tail Scheduling**:

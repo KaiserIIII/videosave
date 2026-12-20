@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { classify, mediaResponseSize, pageStreams, pickStreams, selectPageStream, sourceTitle } from '../extension/media.mjs';
@@ -86,6 +86,22 @@ test('drops known non-video responses despite a video-looking URL', () => {
   assert.deepEqual(pageStreams([{frameId:0,result:{candidates:[{url}]}}],
     [{frameId:0,url,mime:'application/json'}]), []);
 });
+const sizeCases = JSON.parse(await readFile(new URL('./fixtures/response-sizes.json', import.meta.url), 'utf8'));
+assert.ok(Array.isArray(sizeCases) && sizeCases.length > 0);
+assert.equal(new Set(sizeCases.map(row => row.name)).size, sizeCases.length, 'Use distinct case names');
+for (const { name, status, headers, expected } of sizeCases) {
+  test('response size: ' + name, () => {
+    assert.ok(typeof name === 'string' && name.trim() && Number.isInteger(status));
+    assert.ok(expected === null || (Number.isSafeInteger(expected) && expected > 0));
+    for (const [key, value] of Object.entries(headers)) {
+      assert.ok(['content-length', 'content-range', 'content-encoding'].includes(key), key);
+      assert.equal(typeof value, 'string');
+    }
+    const size = mediaResponseSize('mp4', status, key => headers[key]);
+    assert.equal(size, expected === null ? undefined : expected);
+  });
+}
+
 test('uses the total byte range for partial video and never counts a playlist as a video file', () => {
   const url = 'https://cdn.example/video.mp4';
   assert.equal(mediaResponseSize('mp4', 206, name => ({'content-length':'42','content-range':'bytes 0-41/1048576'})[name]), 1048576);

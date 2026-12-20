@@ -52,9 +52,17 @@ export function mediaResponseSize(kind, status, header) {
   if (!kind || adaptive.has(kind)) return undefined;
   const encoding = header('content-encoding');
   if (encoding && encoding.trim().toLowerCase() !== 'identity') return undefined;
-  const length = status === 206
-    ? /^bytes \d+-\d+\/(\d+)$/i.exec(header('content-range')?.trim())?.[1]
-    : status === 200 ? /^\d+$/.exec(header('content-length')?.trim())?.[0] : undefined;
+  const length = header('content-length')?.trim();
+  if (status === 206) {
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(header('content-range')?.trim());
+    if (!range) return undefined;
+    const [first, last, total] = range.slice(1).map(Number);
+    // Byte offsets are inclusive. A length, if sent, describes just this part.
+    if (![first, last, total].every(Number.isSafeInteger) || first > last || last >= total) return undefined;
+    if (length != null && (!/^\d+$/.test(length) || Number(length) !== last - first + 1)) return undefined;
+    return total;
+  }
+  if (status !== 200 || !/^\d+$/.test(length)) return undefined;
   const size = Number(length);
   return Number.isSafeInteger(size) && size > 0 ? size : undefined;
 }

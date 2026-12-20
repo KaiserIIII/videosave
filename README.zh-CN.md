@@ -168,6 +168,8 @@ MCP 可以独立运行。要和 `Start VideoSave.cmd` 启动的本机服务共�
 
 ## 开发与打包
 
+**[第一次参与](CONTRIBUTING.md)** · 只需 Node.js 24，改一条 JSON 样例就能验证扩展如何根据分片估算文件总大小。
+
 在源码目录运行以下命令。测试使用 Node.js 24、Edge 和 FFmpeg。打包只需 Python 3.9+ 的标准库。
 
 ```powershell

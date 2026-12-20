@@ -1,0 +1,94 @@
+[
+  {
+    "name": "full response",
+    "status": 200,
+    "headers": {
+      "content-length": "60"
+    },
+    "expected": 60
+  },
+  {
+    "name": "range includes its final byte",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 10-19/60",
+      "content-length": "10"
+    },
+    "expected": 60
+  },
+  {
+    "name": "valid final byte without a length",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 59-59/60"
+    },
+    "expected": 60
+  },
+  {
+    "name": "reversed range",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 50-9/60"
+    },
+    "expected": null
+  },
+  {
+    "name": "end equals total",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 5-60/60"
+    },
+    "expected": null
+  },
+  {
+    "name": "declared length disagrees",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 10-19/60",
+      "content-length": "5"
+    },
+    "expected": null
+  },
+  {
+    "name": "invalid decimal length",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 0-9/60",
+      "content-length": "1e1"
+    },
+    "expected": null
+  },
+  {
+    "name": "unknown total",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 0-9/*"
+    },
+    "expected": null
+  },
+  {
+    "name": "total loses integer precision",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 0-1/9007199254740992"
+    },
+    "expected": null
+  },
+  {
+    "name": "encoded payload",
+    "status": 206,
+    "headers": {
+      "content-range": "bytes 0-9/60",
+      "content-encoding": "gzip"
+    },
+    "expected": null
+  },
+  {
+    "name": "unsatisfied range",
+    "status": 416,
+    "headers": {
+      "content-range": "bytes */60"
+    },
+    "expected": null
+  }
+]
