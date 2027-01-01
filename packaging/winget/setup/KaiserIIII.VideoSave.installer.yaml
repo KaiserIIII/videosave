@@ -9,6 +9,6 @@ InstallerSwitches:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/KaiserIIII/videosave/releases/download/v1.3.4/VideoSave-1.3.4-Setup.exe
-    InstallerSha256: BF2CDCA7320E374B324AC1500ADD176F1B549BE77C38B9841EE8173D65BF8827
+    InstallerSha256: EE4C4ED3E39074C75AAF35942C92A27BF5458E8E5A47A0F473FB88E7E820CFA3
 ManifestType: installer
 ManifestVersion: 1.28.0
