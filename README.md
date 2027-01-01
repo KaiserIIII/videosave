@@ -4,11 +4,11 @@
 [![Latest Release](https://img.shields.io/github/v/release/KaiserIIII/videosave)](https://github.com/KaiserIIII/videosave/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](LICENSE)
 
-[简体中文](README.zh-CN.md) · [Official Website](https://kaiseriiii.github.io/videosave/) · [Download v1.3.4](https://github.com/KaiserIIII/videosave/releases/latest) · [Android & HarmonyOS](docs/android-harmonyos.md) · [Security Audit](docs/security-audit-v1.3.1.md)
+[简体中文](README.zh-CN.md) · [Official Website](https://kaiseriiii.github.io/videosave/) · [Download v1.3.5](https://github.com/KaiserIIII/videosave/releases/latest) · [Android & HarmonyOS](docs/android-harmonyos.md) · [Security Audit](docs/security-audit-v1.3.1.md)
 
 [Changelog](CHANGELOG.md#134) · [AI & CLI Cookbook](docs/ai-recipes.md) · [DSH Guide](docs/dsh-guide.md) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) · [FAQ](docs/faq.md) · [Compatibility Results](docs/compatibility-report.zh-CN.md) · [Discussions](https://github.com/KaiserIIII/videosave/discussions) · [Report an Issue](https://github.com/KaiserIIII/videosave/issues/new/choose)
 
-VideoSave finds media in your browser and saves it locally. Use the browser extension on its own, manage downloads in the desktop console or automate a queue through MCP. The JavaScript tools use no third-party npm packages. Version **1.3.4** adds **Tab-Context Authorized Media Capture** (`extension/tab-download.mjs`) for authorized same-origin page Service-Worker progressive video streams (such as Telegram Web `/a/progressive/...` & `/k/stream/...` and modern PWAs) and direct non-MSE `blob:` videos, with explicit **non-bypass content-protection detection** (`restricted-content`).
+VideoSave finds media in your browser and saves it locally. Use the browser extension on its own, manage downloads in the desktop console or automate a queue through MCP. The JavaScript tools use no third-party npm packages. Version **1.3.5** adds **Telegram Web Signed-In Session Capture**: on `web.telegram.org`, media already loaded in the user's signed-in tab can be saved on explicit request even in chats marked **Restrict Saving Content** (`.Message.is-protected`); DRM (`mediaKeys`), other sites' protection markers, and HTTP 401/403/451 responses stay blocked. Tab-context progressive streams support was introduced in 1.3.4 and the tab-download OPFS cap is now 4 GB.
 
 **What happens if the file changes halfway through?** VideoSave checks the remote version before joining byte ranges. In a [controlled 24 MiB transfer](https://github.com/KaiserIIII/videosave/blob/main/docs/compatibility-data/v1.3.3-resilience-comparison.json), the fault scenario combined rate limiting and connection drops. The v1.3.2 parallel transfer stopped early. v1.3.3 finished with a verified file.
 
@@ -20,12 +20,12 @@ VideoSave finds media in your browser and saves it locally. Use the browser exte
 
 | Platform | Artifact | Support Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows x64** | `VideoSave-1.3.4-Setup.exe`, `VideoSave-1.3.4-win-x64-offline.zip`, `VideoSave-1.3.4.zip` | **Official (Unsigned)** | Native WinForms setup wizard, zero admin rights, zero PATH changes, verified offline & clean-room install (no paid Authenticode cert yet) |
-| **Linux (x64 / ARM64)** | `videosave_1.3.4_all.deb`, `VideoSave-1.3.4-unix.tar.gz` | **Official** | Deterministic `.deb` & self-bootstrapping Unix launchers (SHA-256 verified Node.js 24, FFmpeg 8.1, and yt-dlp) |
-| **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.4-unix.tar.gz` (`Launch VideoSave.command`) | **Official (Unsigned)** | Auto-bootstraps verified Node.js 24 LTS & yt-dlp; ARM64 verified on macOS 15 CI; Apple Developer notarization not included |
-| **Android 8–16 & HarmonyOS 4.x** | `VideoSave-1.3.4-android-debug.apk` | **Beta** | Standalone APK (native Bilibili, Static DASH `MediaMuxer`, strict HTTP 416, 4-tab UI, 24/24 JVM tests + live Android 16 Emulator E2E); debug-signed until release keystore Secrets are configured; physical Mate 60 Pro sign-off pending; see [Android & HarmonyOS Guide](docs/android-harmonyos.md) |
+| **Windows x64** | `VideoSave-1.3.5-Setup.exe`, `VideoSave-1.3.5-win-x64-offline.zip`, `VideoSave-1.3.5.zip` | **Official (Unsigned)** | Native WinForms setup wizard, zero admin rights, zero PATH changes, verified offline & clean-room install (no paid Authenticode cert yet) |
+| **Linux (x64 / ARM64)** | `videosave_1.3.5_all.deb`, `VideoSave-1.3.5-unix.tar.gz` | **Official** | Deterministic `.deb` & self-bootstrapping Unix launchers (SHA-256 verified Node.js 24, FFmpeg 8.1, and yt-dlp) |
+| **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.5-unix.tar.gz` (`Launch VideoSave.command`) | **Official (Unsigned)** | Auto-bootstraps verified Node.js 24 LTS & yt-dlp; ARM64 verified on macOS 15 CI; Apple Developer notarization not included |
+| **Android 8–16 & HarmonyOS 4.x** | `VideoSave-1.3.5-android-debug.apk` | **Beta** | Standalone APK (native Bilibili, Static DASH `MediaMuxer`, strict HTTP 416, 4-tab UI, 24/24 JVM tests + live Android 16 Emulator E2E); debug-signed until release keystore Secrets are configured; physical Mate 60 Pro sign-off pending; see [Android & HarmonyOS Guide](docs/android-harmonyos.md) |
 | **HarmonyOS NEXT (5.0+)** | — | **Planned** | Does not run native Android APKs; ArkTS/ArkUI roadmap documented in [docs/android-harmonyos.md](docs/android-harmonyos.md) |
-| **Browser Extensions** | `VideoSave-1.3.4-extension.zip`, `VideoSave-1.3.4-firefox.zip`, `VideoSave-1.3.4-android-dev.zip` | **Unpacked / developer release** | Direct-install packages for the full extension. The separate [VideoSave Commons](https://addons.mozilla.org/en-US/firefox/addon/videosave-commons/) edition is available from Firefox Add-ons. |
+| **Browser Extensions** | `VideoSave-1.3.5-extension.zip`, `VideoSave-1.3.5-firefox.zip`, `VideoSave-1.3.5-android-dev.zip` | **Unpacked / developer release** | Direct-install packages for the full extension. The separate [VideoSave Commons](https://addons.mozilla.org/en-US/firefox/addon/videosave-commons/) edition is available from Firefox Add-ons. |
 
 ## Verified Public Media Platforms (Honest Evidence-Backed Status)
 

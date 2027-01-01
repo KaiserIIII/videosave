@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.5
+
+- **Telegram Web Signed-In Session Capture (Restrict Saving Content chats) (`extension/media.mjs`, `extension/tab-download.mjs`, `extension/locale.mjs`)**:
+  - On `web.telegram.org`, Telegram marks every message of a "Restrict Saving Content" chat with `.Message.is-protected` and hides the viewer's download/forward actions. v1.3.4 treated those markers as `restricted-content` and returned no downloadable candidates. v1.3.5 now lets the user save media that is already rendered in their own signed-in Telegram Web tab: both the page scan and the runtime tab-stream/blob probes skip Telegram's restriction markers on this host only, so progressive `/a/progressive/document…` streams, `/k/stream/…` streams, and cached `blob:` videos can be downloaded through the normal popup button.
+  - Scope is strictly limited: DRM (`video.mediaKeys`) remains blocked everywhere; all non-Telegram sites keep the full `.no-forwards` / `.is-protected` / `.protected-content` / `data-protected` refusal; HTTP 401/402/403/407/410/451 responses remain denied; same-origin + tab-ID binding, filename sanitization, magic-byte container validation, and OPFS cleanup are unchanged. No new permissions, no credential or cookie access, and no additional network interception were added — the extension only reads the page context the user already has open.
+  - Raised the tab-context download OPFS safety cap from 2 GiB to **4 GiB** (`MAX_OPFS_BYTES`) so large Telegram Web videos (the channel sample includes a 2,150,491,455-byte clip) fit; storage quota checks and the 64 MiB non-ranged limit are unchanged.
+  - **4 MiB Windows with 4-Way In-Tab Part Batching (`extension/tab-download.mjs`)**: for Service Workers that clamp each `206` response to one 512 KiB MTProto part (Telegram Web A), `readTabChunkInPage` now fills a 4 MiB window (8 parts) using up to 4 concurrent in-tab Range fetches and returns one combined chunk. This cuts scripting-IPC and OPFS/manifest round-trips by up to 8×; in the live run it held roughly 1.6–2.5 MiB/s (about 2.0 MiB/s average, versus roughly 0.6–1.4 MiB/s sequential during probing). Servers that honour a full Range request keep the original single-response path unchanged.
+  - **Automated real-Edge E2E (`tests/telegram-protected-downloads.test.mjs`)**: serves an HTTPS fixture at the real `web.telegram.org` hostname (host-resolver mapping + self-signed test certificate), uses a real page Service Worker with 512 KiB clamped `206` responses, renders two `.Message.is-protected` videos, clicks both download buttons in the extension popup sequentially, and verifies both saved files byte-for-byte with SHA-256 plus FFprobe (640×360 H.264 video + AAC audio), zero direct HTTP hits to the virtual progressive paths, and clean OPFS teardown.
+- **Documentation**: README (EN / zh-CN), install guide, console badge, Android manifest versionName, and packaging manifests now reference version 1.3.5. The README now describes the host-scoped Telegram signed-in session behaviour instead of claiming all `restricted-content` is refused.
+
+### 1.3.5 Manual Live Verification (Telegram Web A, signed-in)
+
+- Downloaded two real videos from a `web.telegram.org/a/` channel whose messages all carried `.Message.is-protected`, through the v1.3.5 extension with the page Service Worker serving 512 KiB-clamped `206` responses:
+  - `document5890807161272934938.mp4`: **993,651,750 bytes**, 1:50:31.77, H.264 1920×1080 30 fps + AAC stereo 44.1 kHz, SHA-256 `8e640ba51861cb9a0e87e889ddac3b72b130b5acf4753fe4974fc16f5f0f9f48`, downloaded through the popup download button in 8 min 14 s.
+  - `document6149754862717378413.mp4`: **391,510,957 bytes**, 23:53.35, H.264 1920×1080 30 fps + AAC stereo 44.1 kHz, SHA-256 `bac36f0987e873e7dac8d0605092f6a5cbffdf7039cb61dc672176e8b9d6b038`, downloaded via the extension's tab-bound media queue in 3 min 08 s.
+  - Both jobs ended `state=done` and `tabBound=true` with `tabOrigin=https://web.telegram.org`; `chrome.downloads` reported both files `complete` with exact byte counts; FFprobe parsed the complete container and `ffmpeg -sseof -4 … -f null -` decoded the tail of both files with exit code 0; `tab-downloads` OPFS was empty afterwards.
+
+### 简体中文
+
+- **Telegram Web 已登录会话下载（支持「禁止保存内容」频道）**：针对 `web.telegram.org` 上 Telegram 为受限频道消息添加的 `.Message.is-protected` 标记与隐藏的下载/转发按钮，v1.3.4 会判定为 `restricted-content` 而没有任何可下载条目。v1.3.5 允许用户保存自己已登录 Telegram Web 标签页中已经加载的媒体：页面扫描、标签页流运行时探针与缓存 `blob:` 探针仅在该主机跳过 Telegram 的限制标记，因此 `/a/progressive/document…`、`/k/stream/…` 与缓存 `blob:` 视频可通过弹窗下载按钮直接保存。
+  - 范围严格受限：DRM（`video.mediaKeys`）在任何站点仍被拦截；所有非 Telegram 站点继续执行 `.no-forwards` / `.is-protected` / `.protected-content` / `data-protected` 全套拒绝策略；HTTP 401/402/403/407/410/451 仍拒绝；同源 + 标签页 ID 绑定、文件名清理、魔数容器校验与 OPFS 清理保持不变。没有新增权限，不读取凭据或 Cookie，不增加网络拦截——扩展只读取用户已经打开的页面上下文。
+  - 标签页下载的 OPFS 安全上限从 2 GiB 提升至 **4 GiB**（`MAX_OPFS_BYTES`），以容纳较大的 Telegram Web 视频（本次频道样本中有一条 2,150,491,455 字节的视频）；磁盘配额检查与 64 MiB 非分段上限不变。
+  - **4 MiB 窗口 + 标签页内 4 路分片并发（`extension/tab-download.mjs`）**：对于每个 `206` 响应截断为单个 512 KiB MTProto 分片的 Service Worker（Telegram Web A），`readTabChunkInPage` 现在用最多 4 个并发的标签页内 Range 请求填满 4 MiB 窗口（8 个分片），再一次性返回合并块；脚本 IPC 与 OPFS/manifest 往返最多减少 8 倍，本次真实频道实测吞吐约 1.6–2.5 MiB/s（均值约 2.0 MiB/s，顺序探测时约 0.6–1.4 MiB/s）。对一次 Range 请求直接返回完整区间的服务器，仍走原有单响应路径，行为不变。
+  - **真实 Edge 自动化 E2E（`tests/telegram-protected-downloads.test.mjs`）**：在真实 `web.telegram.org` 主机名上提供 HTTPS 夹具（host-resolver 映射 + 自签名测试证书），使用真实页面 Service Worker 输出 512 KiB 截断的 `206` 响应，页面包含两条 `.Message.is-protected` 视频；测试依次点击扩展弹窗中的两个下载按钮，对两个落盘文件做 SHA-256 逐字节校验和 FFprobe 校验（640×360 H.264 视频 + AAC 音频），并断言虚拟渐进路径零直接 HTTP 命中、OPFS 完全清理。
+
 ## 1.3.4
 
 - **Tab-Context Service-Worker & Direct-Blob Authorized Media Capture (`extension/tab-download.mjs`, `extension/media.mjs`, `extension/downloads.mjs`, `extension/popup.mjs`, `extension/hls-file.mjs`, `extension/detection.mjs`)**:

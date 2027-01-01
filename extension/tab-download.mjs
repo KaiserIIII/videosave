@@ -4,9 +4,9 @@ import { canSaveHls, hlsStorage, storageFileUrl } from './hls-download.mjs';
 export const canSaveTabDownload = canSaveHls;
 
 const MiB = 1024 * 1024;
-const CHUNK_BYTES = 1 * MiB; // Matches Telegram MTProto 512 KiB / 1 MiB SW part alignment with tiny IPC & RAM overhead
+const CHUNK_BYTES = 4 * MiB; // Window of 8 Telegram MTProto 512 KiB parts; fetched 4-at-a-time inside the tab
 const MAX_NON_RANGED_SW_BYTES = 64 * MiB;
-const MAX_OPFS_BYTES = 2048 * MiB;
+const MAX_OPFS_BYTES = 4096 * MiB;
 const MAX_RETRIES = 6;
 const TRANSIENT_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const ACCESS_DENIED_STATUSES = new Set([401, 402, 403, 407, 410, 451]);
@@ -204,27 +204,11 @@ async function probeBlobsInPage(expectedOrigin, urls) {
   const isProtectedVideo = video => {
     if (!video) return false;
     if (video.mediaKeys) return true;
-    if (closestDeep(video, '.no-forwards, .is-protected, .protected-content, [data-protected="true"], [data-noforwards="true"], [data-restrict-saving="true"]')) {
-      return true;
-    }
-    if (location.hostname === 'web.telegram.org') {
-      if (document.body?.classList?.contains('no-forwards')) return true;
-      const viewer = closestDeep(video, '#MediaViewer, .MediaViewer, .media-viewer-whole');
-      if (viewer) {
-        if (viewer.matches('.is-protected, .no-forwards, .protected-content')) return true;
-        const bar = viewer.querySelector('.MediaViewerActions, .media-viewer-buttons');
-        if (bar && bar.querySelectorAll('button').length > 0) {
-          const hasAction = bar.querySelector(
-            '.icon-download, .tgico-download, .icon-forward, .tgico-forward, ' +
-            '[class*="download" i], [class*="forward" i], ' +
-            '[aria-label*="download" i], [title*="download" i], [aria-label*="forward" i], [title*="forward" i], ' +
-            '[aria-label*="下载"], [title*="下载"], [aria-label*="转发"], [title*="转发"]'
-          );
-          if (!hasAction) return true;
-        }
-      }
-    }
-    return false;
+    // Telegram Web's "Restrict Saving Content" marker (`.Message.is-protected`) and hidden
+    // viewer actions do not block a user-requested save from their own signed-in tab.
+    // DRM stays blocked above; every other site keeps the strict content-protection markers.
+    if (location.hostname === 'web.telegram.org') return false;
+    return Boolean(closestDeep(video, '.no-forwards, .is-protected, .protected-content, [data-protected="true"], [data-noforwards="true"], [data-restrict-saving="true"]'));
   };
   const encodeB64 = bytes => {
     let str = '';
@@ -324,27 +308,11 @@ async function probeTabStreamInPage(expectedOrigin, url) {
   const isProtectedVideo = video => {
     if (!video) return false;
     if (video.mediaKeys) return true;
-    if (closestDeep(video, '.no-forwards, .is-protected, .protected-content, [data-protected="true"], [data-noforwards="true"], [data-restrict-saving="true"]')) {
-      return true;
-    }
-    if (location.hostname === 'web.telegram.org') {
-      if (document.body?.classList?.contains('no-forwards')) return true;
-      const viewer = closestDeep(video, '#MediaViewer, .MediaViewer, .media-viewer-whole');
-      if (viewer) {
-        if (viewer.matches('.is-protected, .no-forwards, .protected-content')) return true;
-        const bar = viewer.querySelector('.MediaViewerActions, .media-viewer-buttons');
-        if (bar && bar.querySelectorAll('button').length > 0) {
-          const hasAction = bar.querySelector(
-            '.icon-download, .tgico-download, .icon-forward, .tgico-forward, ' +
-            '[class*="download" i], [class*="forward" i], ' +
-            '[aria-label*="download" i], [title*="download" i], [aria-label*="forward" i], [title*="forward" i], ' +
-            '[aria-label*="下载"], [title*="下载"], [aria-label*="转发"], [title*="转发"]'
-          );
-          if (!hasAction) return true;
-        }
-      }
-    }
-    return false;
+    // Telegram Web's "Restrict Saving Content" marker (`.Message.is-protected`) and hidden
+    // viewer actions do not block a user-requested save from their own signed-in tab.
+    // DRM stays blocked above; every other site keeps the strict content-protection markers.
+    if (location.hostname === 'web.telegram.org') return false;
+    return Boolean(closestDeep(video, '.no-forwards, .is-protected, .protected-content, [data-protected="true"], [data-noforwards="true"], [data-restrict-saving="true"]'));
   };
 
   for (const video of collectMedia()) {
@@ -352,7 +320,7 @@ async function probeTabStreamInPage(expectedOrigin, url) {
       return { restricted: true };
     }
   }
-  if (location.hostname === 'web.telegram.org' && document.body?.classList?.contains('no-forwards')) {
+  if (location.hostname !== 'web.telegram.org' && document.body?.classList?.contains('no-forwards')) {
     return { restricted: true };
   }
 
@@ -551,15 +519,95 @@ async function readTabChunkInPage(expectedOrigin, url, mode, start, end, maxFull
     if (buf.byteLength !== expectedLen) {
       return { error: 'chunk-size-mismatch' };
     }
-    const slice = actualStart < start ? buf.subarray(start - actualStart) : buf;
+    const firstSlice = actualStart < start ? buf.subarray(start - actualStart) : buf;
+    const windowEnd = Math.min(end, total - 1);
+    const contentType = res.headers.get('content-type') || '';
+    const etag = res.headers.get('etag') || '';
+    // Telegram Web A's Service Worker serves exactly one 512 KiB MTProto part per Range response.
+    // Batch the remaining parts of this 4 MiB window with a small in-tab worker pool so a single
+    // IPC/OPFS round-trip covers up to 8 parts instead of one; any other server keeps the old path.
+    const CLAMPED_PART_BYTES = 512 * 1024;
+    const MAX_PARALLEL_PARTS = 4;
+    const batchable = actualStart === start && expectedLen === CLAMPED_PART_BYTES && actualEnd < windowEnd;
+    if (!batchable) {
+      return { ok: true, actualStart: start, actualEnd, total, contentType, etag, b64: encodeB64(firstSlice) };
+    }
+    const merged = new Uint8Array(windowEnd - start + 1);
+    merged.set(firstSlice, 0);
+    const remainingPositions = [];
+    for (let pos = actualEnd + 1; pos <= windowEnd; pos += expectedLen) remainingPositions.push(pos);
+    let nextIndex = 0;
+    let batchError = null;
+    const fetchPart = async pos => {
+      const partEnd = Math.min(windowEnd, pos + expectedLen - 1);
+      const partRes = await fetch(url, {
+        headers: { Range: `bytes=${pos}-${partEnd}` },
+        cache: 'no-store',
+        credentials: 'include',
+        signal: AbortSignal.timeout(45_000),
+      });
+      const partStatus = partRes.status;
+      if (partRes.headers.get('cf-mitigated') === 'challenge' || [401, 402, 403, 407, 410, 451].includes(partStatus)) {
+        await partRes.body?.cancel().catch(() => {});
+        return { accessDenied: true, status: partStatus };
+      }
+      if (partStatus === 429) {
+        const retryAfter = partRes.headers.get('retry-after') || '';
+        await partRes.body?.cancel().catch(() => {});
+        return { error: 'rate-limited', status: partStatus, retryAfter };
+      }
+      if (partStatus !== 206 || !partRes.body) {
+        await partRes.body?.cancel().catch(() => {});
+        return { error: 'http-status', status: partStatus };
+      }
+      const partMatch = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec((partRes.headers.get('content-range') || '').trim());
+      const partStart = Number(partMatch?.[1]);
+      const partActualEnd = Number(partMatch?.[2]);
+      const partTotal = Number(partMatch?.[3]);
+      if (!partMatch || partTotal !== total || partStart > pos || partActualEnd < pos || partActualEnd >= total) {
+        await partRes.body?.cancel().catch(() => {});
+        return { error: 'range-mismatch', status: partStatus };
+      }
+      const partLen = partActualEnd - partStart + 1;
+      if (!Number.isSafeInteger(partLen) || partLen <= 0 || partLen > 8 * 1024 * 1024) {
+        await partRes.body?.cancel().catch(() => {});
+        return { error: 'range-mismatch', status: partStatus };
+      }
+      const partBuf = new Uint8Array(await partRes.arrayBuffer());
+      if (partBuf.byteLength !== partLen) return { error: 'chunk-size-mismatch' };
+      const copyStart = Math.max(pos, partStart);
+      const copyEnd = Math.min(partEnd, partActualEnd);
+      if (copyEnd < copyStart) return { error: 'range-mismatch', status: partStatus };
+      merged.set(partBuf.subarray(copyStart - partStart, copyEnd - partStart + 1), copyStart - start);
+      return { ok: true, coveredTo: copyEnd };
+    };
+    const worker = async () => {
+      while (!batchError) {
+        const index = nextIndex++;
+        if (index >= remainingPositions.length) return;
+        const pos = remainingPositions[index];
+        try {
+          const part = await fetchPart(pos);
+          if (part?.ok) {
+            if (part.coveredTo < Math.min(windowEnd, pos + expectedLen - 1)) batchError = { error: 'range-mismatch' };
+          } else {
+            batchError = part || { error: 'network' };
+          }
+        } catch (err) {
+          batchError = { error: 'network', message: err?.message || 'fetch failed' };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL_PARTS, remainingPositions.length) }, worker));
+    if (batchError) return batchError;
     return {
       ok: true,
       actualStart: start,
-      actualEnd,
+      actualEnd: windowEnd,
       total,
-      contentType: res.headers.get('content-type') || '',
-      etag: res.headers.get('etag') || '',
-      b64: encodeB64(slice),
+      contentType,
+      etag,
+      b64: encodeB64(merged),
     };
   } catch (err) {
     return { error: 'network', message: err?.message || 'fetch failed' };
@@ -682,7 +730,7 @@ async function assembleTabDownload(job, controller, update) {
   }
 
   if (probe.total > MAX_OPFS_BYTES) {
-    throw Object.assign(new Error('视频体积超过浏览器本地缓存安全上限（2 GB）'), { permanent: true });
+    throw Object.assign(new Error('视频体积超过浏览器本地缓存安全上限（4 GB）'), { permanent: true });
   }
   if (probe.total > 0 && !(await hasStorageBudget(probe.total))) {
     throw Object.assign(new Error('磁盘空间不足，无法继续保存'), { permanent: true, noSpace: true });

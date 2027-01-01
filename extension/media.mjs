@@ -448,27 +448,13 @@ export function scanDocument(includeContext = false, includeText = false) {
     return null;
   };
   const isProtectedMedia = video => {
-    if (closestDeep(video, '.no-forwards, .is-protected, .protected-content, [data-protected="true"], [data-noforwards="true"], [data-restrict-saving="true"]')) {
-      return true;
-    }
-    if (location.hostname === 'web.telegram.org') {
-      if (document.body?.classList?.contains('no-forwards')) return true;
-      const viewer = closestDeep(video, '#MediaViewer, .MediaViewer, .media-viewer-whole');
-      if (viewer) {
-        if (viewer.matches('.is-protected, .no-forwards, .protected-content')) return true;
-        const bar = viewer.querySelector('.MediaViewerActions, .media-viewer-buttons');
-        if (bar && bar.querySelectorAll('button').length > 0) {
-          const hasAction = bar.querySelector(
-            '.icon-download, .tgico-download, .icon-forward, .tgico-forward, ' +
-            '[class*="download" i], [class*="forward" i], ' +
-            '[aria-label*="download" i], [title*="download" i], [aria-label*="forward" i], [title*="forward" i], ' +
-            '[aria-label*="下载"], [title*="下载"], [aria-label*="转发"], [title*="转发"]'
-          );
-          if (!hasAction) return true;
-        }
-      }
-    }
-    return false;
+    if (video?.mediaKeys) return true;
+    // Telegram Web marks every message in a "Restrict Saving Content" chat with `.is-protected`
+    // and hides download/forward actions. The media is already authorized and decrypted inside
+    // the signed-in tab, so a user-requested save from that live tab is allowed on this host only.
+    // DRM (`mediaKeys`) stays blocked above, and all other sites keep strict protection markers.
+    if (location.hostname === 'web.telegram.org') return false;
+    return Boolean(closestDeep(video, '.no-forwards, .is-protected, .protected-content, [data-protected="true"], [data-noforwards="true"], [data-restrict-saving="true"]'));
   };
   const hasServiceWorker = Boolean(navigator.serviceWorker?.controller);
   const blobCandidates = [];

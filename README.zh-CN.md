@@ -4,11 +4,11 @@
 [![Latest Release](https://img.shields.io/github/v/release/KaiserIIII/videosave)](https://github.com/KaiserIIII/videosave/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](LICENSE)
 
-[English](README.md) · [官方产品网站](https://kaiseriiii.github.io/videosave/) · [下载 v1.3.4](https://github.com/KaiserIIII/videosave/releases/latest) · [Android 与鸿蒙指南](docs/android-harmonyos.md) · [安全审查报告](docs/security-audit-v1.3.1.md)
+[English](README.md) · [官方产品网站](https://kaiseriiii.github.io/videosave/) · [下载 v1.3.5](https://github.com/KaiserIIII/videosave/releases/latest) · [Android 与鸿蒙指南](docs/android-harmonyos.md) · [安全审查报告](docs/security-audit-v1.3.1.md)
 
 [更新日志](CHANGELOG.md#134) · [AI 与 CLI 实战手册](docs/ai-recipes.zh-CN.md) · [DSH 接入指南](docs/dsh-guide.zh-CN.md) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.KaiserIIII%2Fvideosave) · [常见问题](docs/faq.md) · [兼容性实测](docs/compatibility-report.zh-CN.md) · [社区讨论](https://github.com/KaiserIIII/videosave/discussions) · [反馈问题](https://github.com/KaiserIIII/videosave/issues/new/choose)
 
-视频快存可以发现浏览器中播放的媒体并保存到本地。你可以单独使用浏览器扩展，在桌面控制台管理下载，或通过 MCP 自动处理队列。JavaScript 工具没有第三方 npm 依赖。**v1.3.4** 新增**标签页上下文授权媒体捕获（`extension/tab-download.mjs`）**，支持授权的同源页面 Service Worker 渐进流（如 Telegram Web `/a/progressive/...`、`/k/stream/...` 及现代 PWA）与非 MSE 直链 `blob:` 视频，同时内置受保护内容检测（`restricted-content`），绝不绕过站点的禁止保存限制。
+视频快存可以发现浏览器中播放的媒体并保存到本地。你可以单独使用浏览器扩展，在桌面控制台管理下载，或通过 MCP 自动处理队列。JavaScript 工具没有第三方 npm 依赖。**v1.3.5** 新增 **Telegram Web 已登录会话下载**：在 `web.telegram.org`，即使用户所在频道开启了「禁止保存内容」（`.Message.is-protected`），也可按用户点击保存其已登录标签页中已加载的媒体；DRM（`mediaKeys`）、其他站点的保护标记以及 HTTP 401/403/451 仍会被拦截。标签页上下文渐进流捕获自 v1.3.4 引入，标签页下载的 OPFS 安全上限提升至 4 GB。
 
 **下载到一半，源文件换了怎么办？** 视频快存会在拼接分片前核对远端版本。另一次[受控的 24 MiB 传输实验](https://github.com/KaiserIIII/videosave/blob/main/docs/compatibility-data/v1.3.3-resilience-comparison.json)中，测试服务器模拟了限流和断线。v1.3.2 中止了并行传输，v1.3.3 完成了下载并通过文件校验。
 
@@ -20,12 +20,12 @@
 
 | 平台 | 发行文件 | 支持状态 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows x64** | `VideoSave-1.3.4-Setup.exe`、`VideoSave-1.3.4-win-x64-offline.zip`、`VideoSave-1.3.4.zip` | **正式支持（未签名）** | 图形化向导（免管理员、不改 PATH），已通过无依赖与断网离线实测；暂未配置付费 Authenticode 证书 |
-| **Linux (x64 / ARM64)** | `videosave_1.3.4_all.deb`、`VideoSave-1.3.4-unix.tar.gz` | **正式支持** | 确定性 DEB 安装包与 Linux 启动器（自动校验引导 Node.js 24、FFmpeg 8.1 与 yt-dlp） |
-| **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.4-unix.tar.gz`（含 `Launch VideoSave.command`） | **正式支持（未公证）** | 自动校验引导 Node.js 24 LTS 与 yt-dlp；ARM64 已通过 macOS 15 CI 验证；未含 Apple Developer 公证 |
-| **Android 8–16 / 鸿蒙 4.x** | `VideoSave-1.3.4-android-debug.apk` | **测试版 (Beta)** | 独立 APK，免 Root/Termux（内置 Bilibili / 静态 DASH `MediaMuxer` / 严格 416 / JSON 备份导出，24/24 JVM 单测 + Android 16 模拟器实测通过）；正式签名待配置密钥，华为 Mate 60 Pro 待真机验收，详见 [Android 与鸿蒙指南](docs/android-harmonyos.md) |
+| **Windows x64** | `VideoSave-1.3.5-Setup.exe`、`VideoSave-1.3.5-win-x64-offline.zip`、`VideoSave-1.3.5.zip` | **正式支持（未签名）** | 图形化向导（免管理员、不改 PATH），已通过无依赖与断网离线实测；暂未配置付费 Authenticode 证书 |
+| **Linux (x64 / ARM64)** | `videosave_1.3.5_all.deb`、`VideoSave-1.3.5-unix.tar.gz` | **正式支持** | 确定性 DEB 安装包与 Linux 启动器（自动校验引导 Node.js 24、FFmpeg 8.1 与 yt-dlp） |
+| **macOS (Apple Silicon / Intel)** | `VideoSave-1.3.5-unix.tar.gz`（含 `Launch VideoSave.command`） | **正式支持（未公证）** | 自动校验引导 Node.js 24 LTS 与 yt-dlp；ARM64 已通过 macOS 15 CI 验证；未含 Apple Developer 公证 |
+| **Android 8–16 / 鸿蒙 4.x** | `VideoSave-1.3.5-android-debug.apk` | **测试版 (Beta)** | 独立 APK，免 Root/Termux（内置 Bilibili / 静态 DASH `MediaMuxer` / 严格 416 / JSON 备份导出，24/24 JVM 单测 + Android 16 模拟器实测通过）；正式签名待配置密钥，华为 Mate 60 Pro 待真机验收，详见 [Android 与鸿蒙指南](docs/android-harmonyos.md) |
 | **HarmonyOS NEXT (5.0+)** | — | **计划支持** | 纯血鸿蒙不支持原生 APK，ArkTS/ArkUI 路线图见 [docs/android-harmonyos.md](docs/android-harmonyos.md) |
-| **浏览器扩展** | `VideoSave-1.3.4-extension.zip`、`VideoSave-1.3.4-firefox.zip`、`VideoSave-1.3.4-android-dev.zip` | **本地加载 / 开发版** | 完整版扩展的本地安装包。独立的 [VideoSave Commons](https://addons.mozilla.org/en-US/firefox/addon/videosave-commons/) 版已在 Firefox 附加组件商店上架。 |
+| **浏览器扩展** | `VideoSave-1.3.5-extension.zip`、`VideoSave-1.3.5-firefox.zip`、`VideoSave-1.3.5-android-dev.zip` | **本地加载 / 开发版** | 完整版扩展的本地安装包。独立的 [VideoSave Commons](https://addons.mozilla.org/en-US/firefox/addon/videosave-commons/) 版已在 Firefox 附加组件商店上架。 |
 
 ![Microsoft Edge 中的 VideoSave 探测面板](docs/videosave-0.9-detection.png)
 

@@ -319,7 +319,7 @@ const english = {
   '页面返回的不是有效媒体文件（已拦截错误页或清单）':'The page did not return a valid media file (blocked HTML/manifest response)',
   '页面临时视频流已失效，请在原标签页重新播放视频后再试':'The temporary page stream expired; replay the video in the tab and retry',
   '服务器拒绝访问（请检查登录状态或内容保存权限）':'Server denied access (check sign-in or content saving permissions)',
-  '视频体积超过浏览器本地缓存安全上限（2 GB）':'Video exceeds browser local cache safety limit (2 GB)',
+  '视频体积超过浏览器本地缓存安全上限（4 GB）':'Video exceeds browser local cache safety limit (4 GB)',
   '页面流不支持分段读取且体积超过安全上限':'Non-ranged page stream exceeds safe memory limit',
   '页面媒体内容为空或尚未加载完成':'Page media is empty or not loaded yet',
   '页面媒体流大小已变化，已停止拼接以保护文件完整':'Page media stream size changed; stopped to protect file integrity',
