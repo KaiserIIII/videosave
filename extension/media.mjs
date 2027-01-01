@@ -285,12 +285,26 @@ export function canUseMediaTitle(titleSource) {
 
 export function sourceTitle(stream) {
   const url = new URL(stream.url);
-  const name = stream.filename || url.searchParams.get('filename') || url.searchParams.get('fileName') ||
+  if (url.protocol === 'blob:') {
+    const blobName = stream.filename || '';
+    if (!blobName) return '';
+    let decodedBlob;
+    try { decodedBlob = decodeURIComponent(blobName); } catch { decodedBlob = blobName; }
+    return decodedBlob.split(/[\\/]/).pop().replace(/\.(?:mp4|mov|webm|mkv|ogv|avi|m4v|m3u8|mpd|mp3|m4a|ogg|wav|flac)$/i, '').trim();
+  }
+  let name = stream.filename || url.searchParams.get('filename') || url.searchParams.get('fileName') ||
     url.pathname.split('/').pop() || '';
+  if (/\/stream\/%7b/i.test(url.pathname) || name.startsWith('{') || name.startsWith('%7B') || name.startsWith('%7b')) {
+    try {
+      const parsed = JSON.parse(decodeURIComponent(name));
+      if (typeof parsed?.fileName === 'string' && parsed.fileName.trim()) name = parsed.fileName.trim();
+      else name = '';
+    } catch {}
+  }
   let decoded;
   try { decoded = decodeURIComponent(name); } catch { decoded = name; }
   const title = decoded.split(/[\\/]/).pop().replace(/\.(?:mp4|mov|webm|mkv|ogv|avi|m4v|m3u8|mpd)$/i, '').trim();
-  return !title || /^(?:index|master|playlist|manifest|video|media|stream|play|[a-f0-9-]{24,}|\d+)$/i.test(title)
+  return !title || /^(?:index|master|playlist|manifest|video|media|stream|play|progressive|msg-\d+(?:-\d+)?(?::\d+)?|[a-f0-9-]{24,}|\d+)$/i.test(title)
     ? '' : title.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -422,11 +436,43 @@ export function scanDocument(includeContext = false, includeText = false) {
       depth++, container = container.parentElement ?? container.getRootNode().host) {
       if ((container.shadowRoot ?? container).querySelectorAll('video, audio').length !== 1) break;
       heading ||= visibleText(container, 'h1, h2, h3, h4, h5, h6');
-      description ||= visibleText(container, 'figcaption, [itemprop="description"], p');
+      description ||= visibleText(container, 'figcaption, [itemprop="description"], .media-viewer-caption, .text-content, .MessageText, p');
       if (heading && description || container.matches('article, aside, figure, section')) break;
     }
     return {heading:heading || null, description:description || null};
   };
+  const closestDeep = (el, selector) => {
+    for (let cur = el; cur; cur = cur.parentElement ?? cur.getRootNode?.()?.host) {
+      if (cur.matches?.(selector)) return cur;
+    }
+    return null;
+  };
+  const isProtectedMedia = video => {
+    if (closestDeep(video, '.no-forwards, .is-protected, .protected-content, [data-protected="true"], [data-noforwards="true"], [data-restrict-saving="true"]')) {
+      return true;
+    }
+    if (location.hostname === 'web.telegram.org') {
+      if (document.body?.classList?.contains('no-forwards')) return true;
+      const viewer = closestDeep(video, '#MediaViewer, .MediaViewer, .media-viewer-whole');
+      if (viewer) {
+        if (viewer.matches('.is-protected, .no-forwards, .protected-content')) return true;
+        const bar = viewer.querySelector('.MediaViewerActions, .media-viewer-buttons');
+        if (bar && bar.querySelectorAll('button').length > 0) {
+          const hasAction = bar.querySelector(
+            '.icon-download, .tgico-download, .icon-forward, .tgico-forward, ' +
+            '[class*="download" i], [class*="forward" i], ' +
+            '[aria-label*="download" i], [title*="download" i], [aria-label*="forward" i], [title*="forward" i], ' +
+            '[aria-label*="下载"], [title*="下载"], [aria-label*="转发"], [title*="转发"]'
+          );
+          if (!hasAction) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const hasServiceWorker = Boolean(navigator.serviceWorker?.controller);
+  const blobCandidates = [];
+  let restrictedCount = 0;
   let opaquePlayer = null;
   let unloaded = 0, unsupported = 0;
   const roleFor = video => video.localName === 'audio' ? 'audio' : 'video';
@@ -439,6 +485,14 @@ export function scanDocument(includeContext = false, includeText = false) {
       const sources = [...video.querySelectorAll('source')].slice(0, 16).map(node => ({
         url:node.getAttribute('src') ? node.src : normalizeUrl(node.getAttribute('data-src')), mime:node.type || undefined,
       }));
+      if (isProtectedMedia(video)) {
+        restrictedCount++;
+        for (const address of [source, elementSrc, ...sources.map(item => item.url)]) {
+          const normalized = normalizeUrl(address);
+          if (normalized) excludedMedia.add(normalized);
+        }
+        return [];
+      }
       if (lazy && !source) sources.push({url:normalizeUrl(lazy),strategy:'page-config'});
       if (!source && !sources.some(row => row.url)) unloaded++;
       if (source && !/^(?:https?|blob):/.test(source)) unsupported++;
@@ -468,11 +522,24 @@ export function scanDocument(includeContext = false, includeText = false) {
         ...(context && {playerContext:{...context, description:clean(info?.description) || context.description,
           visible:visible(video),large:video.clientWidth >= 320 && video.clientHeight >= 150}}) };
       if (opaque && video === primary) opaquePlayer = metadata;
+      if (opaque && source.startsWith('blob:' + location.origin + '/')) {
+        blobCandidates.push({ ...metadata, url: source, mediaElement: true, currentSource: true, blobCandidate: true });
+      }
       return [...new Map([{ url: elementSrc }, ...sources, {url:source,mime:sources.find(item => item.url === source)?.mime}]
         .filter(item => item.url).map(item => [item.url, item])).values()]
-        .map(item => ({ ...metadata, ...item, mediaElement:true,
-          currentSource:source ? item.url === source : undefined,
-          ...(source && item.url !== source && {width:null,height:null}) }));
+        .map(item => {
+          const parsedItem = hasServiceWorker ? URL.parse(item.url) : null;
+          const sameOriginSw = Boolean(parsedItem && ['http:', 'https:'].includes(parsedItem.protocol) && parsedItem.origin === location.origin);
+          const swVirtualPath = sameOriginSw && Boolean(
+            /(?:^|\/)(?:progressive|stream)(?:\/|$)/i.test(parsedItem.pathname) ||
+            !/\.[a-z0-9]{2,5}$/i.test(parsedItem.pathname),
+          );
+          return { ...metadata, ...item, mediaElement:true,
+            ...(sameOriginSw && { hasServiceWorker: true }),
+            ...(swVirtualPath && { swVirtualPath: true }),
+            currentSource:source ? item.url === source : undefined,
+            ...(source && item.url !== source && {width:null,height:null}) };
+        });
     }),
     ...['og:video:secure_url','og:video:url','og:video','twitter:player:stream'].flatMap(property => {
       const url = normalizeUrl(meta('property', property) || meta('name',property));
@@ -505,18 +572,20 @@ export function scanDocument(includeContext = false, includeText = false) {
     const duration = seconds(link.querySelector('time[datetime]')?.dateTime);
     detailPages.set(url.href, {url:url.href, title, kind:'page', ...(duration && {duration})});
   }
-  const opaqueCount = videos.filter(video => (video.currentSrc || video.src).startsWith('blob:')).length;
+  const opaqueCount = videos.filter(video => !video.mediaKeys && !isProtectedMedia(video) && (video.currentSrc || video.src).startsWith('blob:')).length;
   const visibleBlocker = selector => [...document.querySelectorAll(selector)].some(visible);
+  const hasMediaCandidate = candidates.some(item => item.mediaElement) || blobCandidates.length > 0;
   const blocker = visibleBlocker('#challenge-form, #cf-challenge-running, #cf-challenge-stage') ? 'cloudflare-challenge'
     : visibleBlocker('#captcha-form, form[action*="captcha"]') ? 'captcha'
-    : !videos.length && visibleBlocker('iframe[src*="challenges.cloudflare.com"], .cf-turnstile') ? 'cf-turnstile' : null;
+    : !videos.length && visibleBlocker('iframe[src*="challenges.cloudflare.com"], .cf-turnstile') ? 'cf-turnstile'
+    : restrictedCount > 0 && !hasMediaCandidate ? 'restricted-content' : null;
   const publicJsonRequests = includeContext ? performance.getEntriesByType('resource').slice(-48)
     .filter(entry => ['fetch','xmlhttprequest'].includes(entry.initiatorType) &&
       entry.startTime >= (globalThis.videoSaveRouteStart ?? 0) &&
       (entry.responseStatus === undefined || entry.responseStatus >= 200 && entry.responseStatus < 300))
     .map(entry => entry.name).filter(name => /\.json$/i.test(name)).slice(-8) : [];
-  return { pageTitle:document.title, pageMetadata, pageContext, playerCount:videos.length, candidates, pages,publicJsonRequests,
-    documentUrl:location.href, documentTimeOrigin:performance.timeOrigin, blocker,
+  return { pageTitle:document.title, pageMetadata, pageContext, playerCount:videos.length, candidates, blobCandidates, pages,publicJsonRequests,
+    documentUrl:location.href, documentTimeOrigin:performance.timeOrigin, blocker, hasServiceWorker, restrictedCount,
     routeStartedAt:globalThis.videoSaveRouteStart && performance.timeOrigin + globalThis.videoSaveRouteStart,
     ...(detailPages && {detailPages:[...detailPages.values()]}), opaquePlayer, excludedMedia:[...excludedMedia],
     encrypted:videos.some(video => video.mediaKeys),

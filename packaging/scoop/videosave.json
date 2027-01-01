@@ -1,11 +1,11 @@
 {
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "Open-source local-first media downloader, management center, and MCP server for AI agents.",
   "homepage": "https://kaiseriiii.github.io/videosave/",
   "license": "MIT",
-  "url": "https://github.com/KaiserIIII/videosave/releases/download/v1.3.3/VideoSave-1.3.3.zip",
-  "hash": "94172bb1ee43b8a326479a35c480cce6f6fe8c8fb3201e74fba8f6b4e3bafcae",
-  "extract_dir": "VideoSave-1.3.3",
+  "url": "https://github.com/KaiserIIII/videosave/releases/download/v1.3.4/VideoSave-1.3.4.zip",
+  "hash": "a3f7bbce441370c72d2fb3230f5f80eeaf56d1f43fd0a6cb59ae496c96a0213f",
+  "extract_dir": "VideoSave-1.3.4",
   "bin": [
     [
       "Start VideoSave.cmd",

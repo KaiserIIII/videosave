@@ -1,6 +1,6 @@
 const allowedKinds = new Set(['mp4','m4v','mkv','mov','webm','ogv','avi','m3u8','mpd','ts','mp3','m4a','ogg','wav','flac','page']);
 const strategyNames = new Set(['player','network','player-playlist','xhr-json','page-config','structured-data','performance','platform']);
-const blockersKnown = new Set(['cloudflare-challenge','cf-turnstile','captcha','drm','paywall','login-required','forbidden','rate-limited']);
+const blockersKnown = new Set(['cloudflare-challenge','cf-turnstile','captcha','drm','paywall','login-required','forbidden','restricted-content','rate-limited']);
 const preview = /(?:\b(?:teaser|trailer|preview|preroll|midroll)\b|预告|预览|试看|广告)/i;
 const full = /(?:\b(?:full (?:film|movie|video|episode)|feature film)\b|正片|完整版)/i;
 

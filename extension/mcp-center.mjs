@@ -63,7 +63,7 @@ function shareableStreams(streams, origin, advanced, allowRelatedMedia) {
   return streams.flatMap(stream => [stream,...(stream.alternates ?? [])]).filter(stream => {
     const source = cleanUrl(stream.url);
     const related = allowRelatedMedia && stream.playerAssociated && stream.observed && source?.protocol === 'https:';
-    return source && (source.origin === origin || related) && (!source.search || advanced && stream.observed) &&
+    return source && !stream.tabBound && (source.origin === origin || related) && (!source.search || advanced && stream.observed) &&
       !source.hash && !stream.drm && !stream.restricted;
   }).slice(0,40).map(stream => {
     const {url,kind,duration,height,size,sizeEstimated,observed,observedTopFrame,requestHeaders,playerOrigin,playerAssociated,observerFrameId} = stream;

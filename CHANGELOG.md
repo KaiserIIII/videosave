@@ -1,9 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.3.4
 
-- The extension now ignores file-size estimates from reversed or out-of-bounds byte ranges and from partial responses with contradictory lengths.
-- 浏览器扩展不再采信倒序、越界或长度互相矛盾的分片所报告的文件总大小。
+- **Tab-Context Service-Worker & Direct-Blob Authorized Media Capture (`extension/tab-download.mjs`, `extension/media.mjs`, `extension/downloads.mjs`, `extension/popup.mjs`, `extension/hls-file.mjs`, `extension/detection.mjs`)**:
+  - **Page Service-Worker Progressive Streams (Telegram Web A `/a/progressive/...`, Telegram Web K `/k/stream/...`, and modern PWAs)**: Detects authorized same-origin `<video>` streams served exclusively by a page's active Service Worker and streams them chunk-by-chunk from the active tab directly into disk-backed OPFS (`tab-downloads`) before saving via `chrome.downloads` — fixing HTTP 404 failures when the extension Service Worker or paired local companion attempts to fetch virtual page-SW URLs directly. Handles clamped/aligned HTTP `206 Partial Content` responses (such as Telegram Web's 512 KiB MTProto chunks), non-ranged `200 OK` SW responses (up to 64 MiB), `Content-Disposition` & Web K JSON `fileName` extraction, OPFS pause/resume checkpoints, and zero-residue OPFS teardown on completion, failure, cancel, or tab close.
+  - **Direct Non-MSE `blob:` `<video>` Capture**: Probes same-origin `blob:` `<video>` URLs via fast header sniffing inside the originating tab to distinguish direct media blobs (e.g., cached Telegram Web videos and web-app exports) from MSE `MediaSource` buffers (leaving existing HLS/DASH `opaquePlayer` detection untouched), streaming verified blobs via zero-copy `blob.slice()` into OPFS with minimal RAM usage.
+  - **Strict Access-Control & Content-Protection Boundaries (Non-Bypass by Design)**: Explicitly detects `Restrict Saving Content` / `noforwards` / protected-content markers (`.no-forwards`, `.is-protected`, `.protected-content`, `[data-protected="true"]`, Telegram Web restricted MediaViewer state, and DRM `mediaKeys`) both at scan time and at runtime inside `tab-download.mjs`, reporting a clear `restricted-content` diagnostic without bypassing site restrictions. Enforces strict same-origin + tab-ID binding, zero `window.postMessage` attack surface, zero new browser permissions, and magic-byte container validation (rejecting HTML/XML/JSON error pages even when `Content-Type` claims `video/mp4`).
+  - **Partial Response Size Validation (`extension/media.mjs`, `tests/fixtures/response-sizes.json`)**: The extension now ignores file-size estimates from reversed or out-of-bounds byte ranges and from partial responses with contradictory lengths.
+  - **Real Browser E2E Verification (`tests/tab-stream-and-blob.test.mjs`)**: Added portable unit assertions (Linux/macOS/Windows CI) plus real Microsoft Edge E2E verification covering 512 KiB-clamped SW `206` progressive streaming (with paired companion active and 0 origin HTTP hits), non-ranged `200` SW streaming, direct non-MSE `blob:` byte-for-byte SHA-256 + FFprobe verification, protected-content refusal (both scan and forced-enqueue runtime block), cross-origin rejection, disguised HTML 206 rejection, and clean OPFS teardown.
+
+### 简体中文
+
+- **标签页上下文 Service Worker 与直链 `blob:` 授权媒体捕获（v1.3.4）**：
+  - **页面 Service Worker 虚拟视频流支持（适配 Telegram Web A `/a/progressive/...`、Web K `/k/stream/...` 及同类现代 PWA）**：自动识别仅存在于网页自身 Service Worker 内的同源 `<video>` 媒体流，即使已配对本机服务也不会误发到本机导致 404，而是直接在当前标签页上下文按分片读取并流式落盘至 OPFS（`tab-downloads`）后保存；完整兼容 512 KiB 截断/对齐的 HTTP `206` 分片响应、无 Range 的 `200 OK` 响应、Telegram Web K JSON 文件名与 `Content-Disposition` 标题提取、暂停/断点续传以及完成/取消/关闭标签页后的零残留清理。
+  - **非 MSE 直链 `blob:` 视频捕获**：仅在原始标签页内对非受保护的同源 `blob:` `<video>` 执行轻量文件头魔数探针，精准区分真实视频 `Blob` 与 HLS/DASH 所用的 MSE `MediaSource`（完全不干扰既有 HLS/DASH 探测），通过零拷贝 `blob.slice()` 分片落盘保存，低内存占用且逐字节一致。
+  - **严格访问控制与受保护内容边界（绝不绕过限制）**：在扫描与运行时双重检测 `Restrict Saving Content` / `no-forwards` / `is-protected` / `data-protected`、Telegram Web 受限媒体查看器及 DRM `mediaKeys`，遇到受保护频道或内容时诚实拦截并提示 `restricted-content`，绝不绕过站点保存限制；强制同源与标签页绑定，零新增扩展权限，零 `postMessage` 注入面，并严格拦截伪装为 `video/mp4` 的 HTML/XML/JSON 错误页。
+  - **分片响应大小严格校验**：浏览器扩展不再采信倒序、越界或长度互相矛盾的分片所报告的文件总大小。
 
 ## 1.3.3
 

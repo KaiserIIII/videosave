@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: KaiserIIII.VideoSave
-PackageVersion: 1.3.3
+PackageVersion: 1.3.4
 InstallerType: exe
 Scope: user
 InstallerSwitches:
@@ -8,7 +8,7 @@ InstallerSwitches:
   SilentWithProgress: /S /NoLaunch
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/KaiserIIII/videosave/releases/download/v1.3.3/VideoSave-1.3.3-Setup.exe
-    InstallerSha256: F258916BFC03566E499EB1E8F67CFBDDFC32173B12EEF58407E6677E15FBE845
+    InstallerUrl: https://github.com/KaiserIIII/videosave/releases/download/v1.3.4/VideoSave-1.3.4-Setup.exe
+    InstallerSha256: BF2CDCA7320E374B324AC1500ADD176F1B549BE77C38B9841EE8173D65BF8827
 ManifestType: installer
 ManifestVersion: 1.28.0

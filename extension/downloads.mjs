@@ -1,6 +1,7 @@
 import { browserApi, isFirefox } from './browser.mjs';
 import { canSaveHls, finishHls, prepareHls, releaseHls } from './hls-download.mjs';
 import { canSaveRange, finishRange, isDirectRangeKind, pauseRange, prepareRange, releaseRange } from './range-download.mjs';
+import { canSaveTabDownload, finishTabDownload, isTabBoundUrlAllowed, pauseTabDownload, prepareTabDownload, registerTabDownloadGuards, releaseTabDownload } from './tab-download.mjs';
 import { defaults, downloadFolder, readDownloadSettings } from './settings.mjs';
 
 export const activeStates = ['queued', 'starting', 'processing', 'downloading', 'paused'];
@@ -116,6 +117,7 @@ function browserHls(stream, settings) {
 }
 
 export function usesCompanion(stream, settings, paired = false) {
+  if (stream.tabBound) return false;
   if (stream.kind === 'm3u8') return paired || !browserHls(stream, settings);
   return needsProcessing(settings) || Boolean(settings.quality) || ['mpd','page'].includes(stream.kind);
 }
@@ -159,6 +161,7 @@ async function startNative(job, connection) {
   job.files = [{id:await startBrowser(job, {}, connection)}];
   job.batch = null;
   delete job.browserRange;
+  delete job.browserTab;
   delete job.unreachableSince;
   delete job.reconnectAt;
   job.reconnecting = false;
@@ -172,10 +175,21 @@ async function startNative(job, connection) {
 }
 
 async function startJob(job, connection, hostActiveCount = 1) {
+  if (job.stream.tabBound && canSaveTabDownload) {
+    job.browserTab = true;
+    delete job.browserHls;
+    delete job.browserRange;
+    job.processed = false;
+    job.state = 'processing';
+    job.note = '正在从当前标签页读取媒体流…';
+    prepareTabDownload(job, refresh);
+    return;
+  }
   const nativeHls = browserHls(job.stream, job.settings);
   const startHls = () => {
     job.browserHls = true;
     delete job.browserRange;
+    delete job.browserTab;
     job.state = 'processing';
     job.note = '正在下载 HLS 分片';
     prepareHls(job, refresh);
@@ -183,6 +197,7 @@ async function startJob(job, connection, hostActiveCount = 1) {
   if (nativeHls && !connection?.token) return startHls();
   delete job.browserHls;
   delete job.browserRange;
+  delete job.browserTab;
   job.processed = usesCompanion(job.stream, job.settings, Boolean(connection?.token));
   if (!job.processed) {
     if (job.settings.accelerate && connection?.token) {
@@ -256,6 +271,32 @@ async function transferRange(job, connection) {
   finishRange(job);
 }
 
+async function transferTab(job) {
+  const transfer = prepareTabDownload(job, refresh);
+  if (transfer.error) throw transfer.error;
+  job.percent = transfer.percent;
+  job.bytes = transfer.bytes;
+  job.totalBytes = transfer.totalBytes;
+  job.speed = transfer.speed;
+  job.note = transfer.note || '正在从当前标签页读取媒体流…';
+  if (!transfer.url) return;
+  if (transfer.filename && (!job.title || /^(?:视频|Video|Telegram)$/i.test(job.title))) {
+    let decoded = transfer.filename;
+    try { decoded = decodeURIComponent(decoded); } catch {}
+    const cleaned = decoded.split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,5}$/i, '').trim();
+    if (cleaned) job.title = cleaned;
+  }
+  job.tabUrl = transfer.url;
+  job.files = [{id:await startBrowser(job, transfer)}];
+  job.state = 'downloading';
+  job.percent = null;
+  job.speed = 0;
+  job.note = '正在保存到浏览器下载目录';
+  job.lastProgressAt = Date.now();
+  job.lastProgressBytes = 0;
+  finishTabDownload(job);
+}
+
 async function transferHls(job) {
   const transfer = prepareHls(job, refresh);
   if (transfer.error) throw transfer.error;
@@ -305,6 +346,7 @@ async function transfer(job, connection, jobs) {
 }
 
 function release(job, connection) {
+  if (job.browserTab) return releaseTabDownload(job);
   if (job.browserHls) return releaseHls(job);
   if (job.browserRange) return releaseRange(job);
   if (job.batch) void companion(connection, `/api/batch/${job.batch}/files/0`, {}).catch(() => {});
@@ -372,7 +414,7 @@ async function browserProgress(job, connection) {
       }
     }
     // If browser dropped a partial file at 0% on a transient network glitch, auto-restart cleanly up to 2 times.
-    if (!isPermanent && !job.canResume && !job.browserHls && !job.browserRange && !job.batch &&
+    if (!isPermanent && !job.canResume && !job.browserHls && !job.browserRange && !job.browserTab && !job.batch &&
         (job.autoRestarts || 0) < MAX_AUTO_FRESH_RESTARTS) {
       job.autoRestarts = (job.autoRestarts || 0) + 1;
       noteHostDisruption(host);
@@ -389,6 +431,7 @@ async function browserProgress(job, connection) {
     job.note = describeBrowserError(errCode) + (job.autoRetries ? `（已自动重连 ${job.autoRetries} 次）` : '');
     if (job.browserHls && !job.canResume) await releaseHls(job);
     if (job.browserRange && !job.canResume) await releaseRange(job);
+    if (job.browserTab && !job.canResume) await releaseTabDownload(job);
     return;
   }
 
@@ -404,7 +447,7 @@ async function browserProgress(job, connection) {
 
   // Active stall detection: refresh half-open 0 B/s browser sockets via pause -> resume when resumable.
   const isPaused = files.some(file => file?.paused);
-  if (!isPaused && !job.batch && !job.browserHls && !job.browserRange && job.canResume &&
+  if (!isPaused && !job.batch && !job.browserHls && !job.browserRange && !job.browserTab && job.canResume &&
       files.every(file => file?.state === 'in_progress') &&
       job.lastProgressAt && now - job.lastProgressAt >= STALL_IDLE_MS &&
       (job.stallRecoveries || 0) < MAX_STALL_RECOVERIES) {
@@ -423,7 +466,7 @@ async function browserProgress(job, connection) {
     return;
   }
 
-  job.note = job.batch || job.browserRange ? '正在保存到浏览器下载目录' : '';
+  job.note = job.batch || job.browserRange || job.browserTab ? '正在保存到浏览器下载目录' : '';
   if (files.every(file => file?.state === 'complete')) {
     job.state = 'done';
     job.percent = 100;
@@ -470,7 +513,8 @@ async function tick(state) {
   await Promise.all(jobs.filter(job => ['processing', 'downloading', 'paused'].includes(job.state)).map(async job => {
     try {
       if (job.state === 'processing') {
-        if (job.browserHls) await transferHls(job);
+        if (job.browserTab) await transferTab(job);
+        else if (job.browserHls) await transferHls(job);
         else if (job.browserRange) await transferRange(job, connection);
         else await transfer(job, connection, jobs);
       }
@@ -479,6 +523,11 @@ async function tick(state) {
       }
     } catch (error) {
       job.note = error.message;
+      if (job.browserTab) {
+        await releaseTabDownload(job);
+        job.state = 'failed';
+        return;
+      }
       if (job.browserHls) {
         await releaseHls(job);
         job.state = 'failed';
@@ -601,6 +650,7 @@ async function mutate({action, id, streams, settings}, state, remote) {
     if (action === 'clear') {
     for (let index = jobs.length - 1; index >= 0; index--) {
       if (!activeStates.includes(jobs[index].state)) {
+        if (jobs[index].browserTab) await releaseTabDownload(jobs[index]);
         if (jobs[index].browserHls) await releaseHls(jobs[index]);
         if (jobs[index].browserRange) await releaseRange(jobs[index]);
         jobs.splice(index, 1);
@@ -614,15 +664,28 @@ async function mutate({action, id, streams, settings}, state, remote) {
       if (!/^(?:mp4|webm|mkv|mov|m4v|ogv|avi|m3u8|mpd|ts|mp3|m4a|ogg|wav|flac|page)$/.test(stream.kind)) {
         throw new Error('不支持此媒体格式');
       }
-      if (!/^https?:$/.test(new URL(stream.url).protocol)) throw new Error('媒体地址必须使用 HTTP(S)');
-      const processed = usesCompanion(stream, jobSettings, Boolean(connection?.token));
+      const isTabBound = Boolean(stream.tabBound && Number.isSafeInteger(stream.tabId) && isTabBoundUrlAllowed(stream.url, stream.tabOrigin));
+      if (!isTabBound && !/^https?:$/.test(new URL(stream.url).protocol)) throw new Error('媒体地址必须使用 HTTP(S)');
+      const storedStream = isTabBound
+        ? {
+          url: stream.url,
+          kind: stream.kind,
+          tabBound: true,
+          tabId: stream.tabId,
+          ...(Number.isSafeInteger(stream.frameId) && { frameId: stream.frameId }),
+          tabOrigin: stream.tabOrigin,
+          ...(stream.blobVerified && { blobVerified: true }),
+        }
+        : { url: stream.url, kind: stream.kind };
+      const processed = usesCompanion(storedStream, jobSettings, Boolean(connection?.token));
       if (processed && !connection?.token) throw new Error('请先连接本机服务');
-      jobs.unshift({id:crypto.randomUUID(), stream:{url:stream.url, kind:stream.kind},
+      jobs.unshift({id:crypto.randomUUID(), stream:storedStream,
         title:stream.title?.trim() || (stream.kind === 'page' ? '' : '视频'), settings:jobSettings, processed, state:'queued', percent:null});
     }
     const completed = jobs.filter(job => !activeStates.includes(job.state));
     if (completed.length > 60) {
       const removed = completed.slice(60);
+      await Promise.all(removed.filter(job => job.browserTab && job.tabUrl).map(releaseTabDownload));
       await Promise.all(removed.filter(job => job.browserHls && job.hlsUrl).map(releaseHls));
       await Promise.all(removed.filter(job => job.browserRange && job.rangeUrl).map(releaseRange));
       jobs.splice(0, jobs.length, ...jobs.filter(job => !removed.includes(job)));
@@ -660,7 +723,14 @@ async function mutate({action, id, streams, settings}, state, remote) {
     await persist(jobs);
   }
   if (job && ['pause', 'resume'].includes(action)) {
-    if (action === 'resume' && job.browserRange && !job.files?.length) {
+    if (action === 'resume' && job.browserTab && !job.files?.length) {
+      job.canResume = false;
+      job.reconnecting = false;
+      delete job.reconnectAt;
+      job.state = 'processing';
+      job.note = '正在从校验断点继续读取页面媒体流…';
+      prepareTabDownload(job, refresh);
+    } else if (action === 'resume' && job.browserRange && !job.files?.length) {
       job.canResume = false;
       job.reconnecting = false;
       delete job.reconnectAt;
@@ -675,6 +745,14 @@ async function mutate({action, id, streams, settings}, state, remote) {
       delete job.reconnectAt;
       job.lastProgressAt = Date.now();
       job.state = 'downloading';
+    } else if (job.browserTab && job.state === 'processing') {
+      await pauseTabDownload(job);
+      job.reconnecting = false;
+      delete job.reconnectAt;
+      job.speed = 0;
+      job.canResume = true;
+      job.state = 'paused';
+      job.note = '已暂停（已缓存分段，继续时断点续传）';
     } else if (job.browserRange && job.state === 'processing') {
       await pauseRange(job);
       job.reconnecting = false;
@@ -705,12 +783,19 @@ async function resumeFiles(job) {
 }
 
 export function registerDownloads() {
+  registerTabDownloadGuards();
   browserApi.runtime.onStartup.addListener(() => void serial(async () => {
     const state = await readState();
     for (const job of state.jobs) {
       if (job.state === 'starting') {
         job.state = 'failed';
         job.note = '浏览器已重启，请检查下载记录后重试';
+      } else if (job.browserTab && ['processing', 'downloading', 'paused'].includes(job.state)) {
+        // Tab-bound Service Worker / blob streams cannot survive a browser restart.
+        await releaseTabDownload(job);
+        job.files = [];
+        job.state = 'failed';
+        job.note = '浏览器已重启，请在原页面重新播放视频后下载';
       } else if (job.state === 'downloading' && job.rangeUrl) {
         // Blob URLs do not survive a full browser restart; re-enter OPFS checkpoint recovery cleanly.
         delete job.rangeUrl;

@@ -92,7 +92,7 @@ export async function getVersionInfo() {
     version: VERSION,
     browserVersion: manifest.version,
     installedVersion,
-    schemaVersion: '1.3.3',
+    schemaVersion: '1.3.4',
     channel: /-rc\./.test(VERSION) ? 'rc' : 'stable',
     versionMismatch,
     mismatch: versionMismatch,

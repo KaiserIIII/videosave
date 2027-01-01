@@ -1,7 +1,7 @@
 import { browserApi } from './browser.mjs';
 import { storageBlobUrl } from './hls-download.mjs';
 
-const allowedDirs = new Set(['hls-downloads', 'range-downloads']);
+const allowedDirs = new Set(['hls-downloads', 'range-downloads', 'tab-downloads']);
 const allowedPrefixes = new Set(['segment-', 'chunk-']);
 
 browserApi.runtime.onMessage.addListener((message, sender, reply) => {

@@ -5,6 +5,7 @@ import { canUseMediaTitle, classify, isPlaylist, observedMediaResources, pageStr
 import { bindMcpCenter } from './mcp-center.mjs';
 import { queryMp4Metadata } from './media-metadata.mjs';
 import { activeStates, companion, endpointDefault, usesCompanion } from './downloads.mjs';
+import { probeTabBlobs } from './tab-download.mjs';
 import { defaults, downloadFolder, interfaceLanguage, maxConcurrency, readDownloadSettings,
   restoreSettingsBackup, settingsBackup } from './settings.mjs';
 import { translate } from './locale.mjs';
@@ -71,6 +72,7 @@ let scannedUrl;
 let scannedDocument;
 const manifestCache = new Map();
 const playerJsonCache = new Map();
+const blobProbeCache = new Map();
 const diagnosticHints = {
   'multiple-candidates':'检测到多个候选，请确认要下载的视频。',
   'no-player':'页面中未检测到播放器。',
@@ -82,6 +84,7 @@ const diagnosticHints = {
   'login-required':'请在网站上登录后重新扫描。',
   paywall:'站点要求授权访问。',
   forbidden:'站点限制了访问。',
+  'restricted-content':'该频道或页面已开启「禁止保存内容」保护，VideoSave 遵循站点访问限制，不绕过受保护内容。',
   'rate-limited':'站点要求稍后重试。',
   captcha:'站点要求完成验证码。',
   'cf-turnstile':'站点要求完成安全验证。',
@@ -355,8 +358,9 @@ function sizeLabel(stream) {
 
 async function queryMissingMetadata() {
   if (metadataLookupRunning) return;
-  const needsTitle = stream => stream.kind === 'mp4' && canUseMediaTitle(stream.titleSource) && !observedTitles.has(stream.url);
-  const needsSize = stream => preferences.showSize && preferences.sizeLookup &&
+  const needsTitle = stream => stream.kind === 'mp4' && !stream.tabBound && !stream.url.startsWith('blob:') &&
+    canUseMediaTitle(stream.titleSource) && !observedTitles.has(stream.url);
+  const needsSize = stream => preferences.showSize && preferences.sizeLookup && !stream.tabBound && !stream.url.startsWith('blob:') &&
     !stream.size && canQuerySize(stream) && !observedSizes.has(stream.url);
   const pending = streams.filter(stream => needsTitle(stream) || needsSize(stream)).slice(0, 12);
   if (!pending.length) return;
@@ -493,8 +497,9 @@ function renderMedia(stream) {
   const label = element('strong', 'media-title');
   const details = element('small', 'details', [
     ({m3u8:'HLS', mpd:'DASH', page:t('本机解析')}[stream.kind] || stream.kind.toUpperCase()),
+    stream.tabBound && t('标签页流'),
     stream.duration && durationLabel(stream.duration), stream.width && stream.height && (stream.width + '×' + stream.height),
-    preferences.showHost && new URL(stream.url).hostname,
+    preferences.showHost && !stream.url.startsWith('blob:') && new URL(stream.url).hostname,
   ].filter(Boolean).join(' · '));
   if (preferences.showSize) details.append(element('span', 'media-size', sizeLabel(stream)));
   summary.append(label, details);
@@ -507,7 +512,7 @@ function renderMedia(stream) {
     else selected.delete(stream.url);
     updateBulk();
   });
-  const canPreview = preferences.preview !== 'off' && stream.kind !== 'page';
+  const canPreview = preferences.preview !== 'off' && stream.kind !== 'page' && !stream.tabBound && !stream.url.startsWith('blob:');
   const preview = !canPreview ? element('div', 'preview')
     : button('', 'preview preview-trigger', () => openPreview(stream, label.textContent));
   preview.append(element('span', 'play-icon'));
@@ -618,7 +623,10 @@ async function refresh(manual = true) {
     const currentTab = await browserApi.tabs.get?.(tab.id).catch(() => null);
     if (currentTab) tab = currentTab;
     const pageChanged = scannedUrl !== undefined && scannedUrl !== tab.url;
-    if (pageChanged) manifestCache.clear();
+    if (pageChanged) {
+      manifestCache.clear();
+      blobProbeCache.clear();
+    }
     scannedUrl = tab.url;
     const scan = allFrames => browserApi.scripting.executeScript({target:{tabId:tab.id, allFrames},func:scanDocument,args:[true]});
     const frames = (await scan(true).catch(() => scan(false).catch(() => []))).filter(frame => frame.result);
@@ -677,7 +685,59 @@ async function refresh(manual = true) {
       if (evidence.drm) blockers.add('drm');
     }
     if (available && manifests.length) streams = pageStreams(frames,enriched);
+    const frameOriginById = new Map(frames.map(frame => [frame.frameId, URL.parse(frame.result.documentUrl)?.origin || '']));
+    // Bind page Service-Worker virtual streams (e.g., Telegram Web /a/progressive/... & /k/stream/...) to the active tab.
+    for (const stream of streams) {
+      const origin = frameOriginById.get(stream.frameId ?? 0) || URL.parse(top?.documentUrl || '')?.origin || '';
+      if (stream.mediaElement && stream.hasServiceWorker && origin && (!stream.observed || stream.swVirtualPath) &&
+          URL.parse(stream.url)?.origin === origin && !isPlaylist(stream.kind)) {
+        stream.tabBound = true;
+        stream.tabId = tab.id;
+        stream.tabOrigin = origin;
+      }
+    }
+    // Probe direct non-MSE blob: <video> sources (e.g., Telegram Web cached videos) without interfering with MSE HLS/DASH.
+    let verifiedBlobCount = 0;
+    if (available && nativeDownloads) {
+      for (const frame of frames) {
+        const blobCands = frame.result.blobCandidates;
+        const origin = frameOriginById.get(frame.frameId);
+        if (!blobCands?.length || !origin || frame.result.encrypted || frame.result.blocker) continue;
+        const coveredByPlaylist = streams.some(s => s.frameId === frame.frameId && (s.fromPlayer || isPlaylist(s.kind)));
+        const unprobed = [];
+        for (const cand of blobCands) {
+          if (coveredByPlaylist && streams.some(s => s.frameId === frame.frameId && s.playerIndex === cand.playerIndex)) continue;
+          if (!blobProbeCache.has(cand.url) && blobProbeCache.size < 48) unprobed.push(cand.url);
+        }
+        if (unprobed.length) {
+          const probed = await probeTabBlobs(tab.id, frame.frameId, origin, unprobed);
+          for (const url of unprobed) blobProbeCache.set(url, probed[url] || null);
+        }
+        for (const cand of blobCands) {
+          const probed = blobProbeCache.get(cand.url);
+          if (probed?.restricted) {
+            blockers.add('restricted-content');
+            continue;
+          }
+          if (!probed?.ok || streams.some(s => s.url === cand.url)) continue;
+          verifiedBlobCount++;
+          streams.push({
+            ...cand,
+            kind: probed.kind,
+            mime: probed.mime,
+            size: probed.size,
+            frameId: frame.frameId,
+            tabBound: true,
+            blobVerified: true,
+            tabId: tab.id,
+            tabOrigin: origin,
+            title: cand.title || pageTitle || null,
+          });
+        }
+      }
+    }
     if (!streams.length && observations.some(row => row.encrypted)) blockers.add('drm');
+    if (!streams.length && observations.some(row => row.restrictedCount > 0)) blockers.add('restricted-content');
     const platform = nativeDownloads && !blockers.size ? platformVideo(tab.url) : null;
     if (platform && !streams.length && await checkPlatformAvailability()) {
       streams = [{...platform, ...top?.opaquePlayer, kind:'page',
@@ -685,7 +745,7 @@ async function refresh(manual = true) {
         poster:top?.opaquePlayer?.poster || top?.pageMetadata?.poster}];
     }
     if (!nativeDownloads) streams = streams.flatMap(stream => {
-      const [direct, ...alternates] = [stream, ...(stream.alternates ?? [])].filter(source => !isPlaylist(source.kind));
+      const [direct, ...alternates] = [stream, ...(stream.alternates ?? [])].filter(source => !isPlaylist(source.kind) && !source.tabBound);
       return direct ? [{...direct, alternates}] : [];
     });
     const previews = new Set(streams.filter(stream => assessCandidates([stream])[0].evidence.includes('preview-label')));
@@ -694,7 +754,7 @@ async function refresh(manual = true) {
     detection = detectionDiagnostic({streams,selection,blockers:[...blockers],
       players:observations.reduce((n,row) => n + row.playerCount,0),
       unloaded:observations.reduce((n,row) => n + row.unloaded,0),
-      opaque:observations.reduce((n,row) => n + row.opaqueCount,0),
+      opaque:Math.max(0, observations.reduce((n,row) => n + row.opaqueCount,0) - verifiedBlobCount),
       unsupported:observations.reduce((n,row) => n + row.unsupported,0) + requests.filter(row => row.fragment).length,
       excluded:observations.reduce((n,row) => n + (row.excludedMedia?.length ?? 0),0),
       blockedFrames:Math.max(0, (top?.iframeCount ?? 0) - frames.filter(frame => frame.frameId !== 0).length),
@@ -764,9 +824,11 @@ function renderJob(job) {
   title.title = job.title;
   const badgeLabel = job.reconnecting
     ? '自动重连中'
-    : (job.state === 'processing' && (job.browserRange || job.browserHls))
-      ? '多连接加速中'
-      : statusNames[job.state];
+    : (job.state === 'processing' && job.browserTab)
+      ? '标签页流读取中'
+      : (job.state === 'processing' && (job.browserRange || job.browserHls))
+        ? '多连接加速中'
+        : statusNames[job.state];
   const badge = element('span', 'queue-status', t(badgeLabel));
   badge.dataset.state = job.state;
   header.append(title, badge);
@@ -784,7 +846,7 @@ function renderJob(job) {
     .filter(Boolean).join(' · ');
   if (description) row.append(element('p', 'details', description));
   const actions = element('div', 'actions');
-  if (job.state === 'downloading' || (job.state === 'processing' && job.browserRange)) {
+  if (job.state === 'downloading' || (job.state === 'processing' && (job.browserRange || job.browserTab))) {
     actions.append(button(t('暂停'), 'quiet', () => request('pause', {id:job.id})));
   }
   if (job.canResume && ['paused','failed'].includes(job.state)) {
